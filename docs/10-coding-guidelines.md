@@ -10,10 +10,10 @@
 | :--- | :--- |
 | **Language** | **Kotlin `2.1.10`** |
 | **JVM Target** | **Java `21`** (`JvmTarget.JVM_21`, `JavaVersion.VERSION_21`) |
-| **Backend Framework** | **Spring Boot `3.4.2`** (`io.spring.dependency-management` `1.1.7`) |
-| **Kotlin Plugins** | `kotlin("jvm")`, `kotlin("plugin.spring")`, `kotlin("plugin.allopen")` |
+| **Backend Framework** | **Spring Boot `3.4.2`** (`spring-boot-starter-parent`) |
+| **Kotlin Plugins** | `kotlin-maven-plugin` (`spring`, `all-open` compiler plugins) |
 | **Compiler Flags** | `-Xjsr305=strict` (strict nullability enforcement across Java/Kotlin boundaries) |
-| **Build Tool** | **Gradle (Kotlin DSL)** (`build.gradle.kts`, multi-module) |
+| **Build Tool** | **Maven ONLY** (`pom.xml`, multi-module — no Gradle) |
 | **API Docs** | **SpringDoc OpenAPI (`2.8.4`)** + `spring-boot-starter-validation` |
 
 ---
@@ -30,9 +30,44 @@ All files across the repository (Kotlin, Java, TypeScript, YAML, SQL, JSON, Mark
 
 ---
 
+## 2.5 Documentation, Author & Method Comments (Mandatory)
+
+- **File / Class Author Header:** Every Kotlin/Java class or file **must** include a KDoc/Javadoc header with `@author <Name>` (e.g., `@author Shashwat Singh`).
+- **SQL Migration Author Header:** Every Flyway `.sql` file **must** start with `-- @author <Name>` and a brief description comment.
+- **Method Documentation:** Every method (public, internal, or private helper) **must** include a concise KDoc/Javadoc comment explaining **what the method does**, its parameters (`@param`), and its return value (`@return`) where applicable.
+
+```kotlin
+/**
+ * Service responsible for ingesting crash snapshots and indexing metadata.
+ *
+ * @author Shashwat Singh
+ */
+@Service
+class SnapshotIngestService(...) {
+  private val log = LoggerFactory.getLogger(this::class.java)
+
+  /**
+   * Validates and stores a compressed crash snapshot in object storage and PostgreSQL.
+   *
+   * @param payload compressed snapshot bytes
+   * @return generated snapshot identifier
+   */
+  fun ingestSnapshot(payload: ByteArray): String {
+    log.info("ingestSnapshot - Processing {} bytes", payload.size)
+    ...
+  }
+}
+```
+
+---
+
 ## 3. Logging Standards (Mandatory)
 
-Every log statement (`info`, `debug`, `warn`, `error`) **must start with the enclosing method name followed by ` - `**:
+- **Logger Declaration (Standard Pattern):**
+  ```kotlin
+  private val log = LoggerFactory.getLogger(this::class.java)
+  ```
+- **Method Prefix:** Every log statement (`info`, `debug`, `warn`, `error`) **must start with the enclosing method name followed by ` - `**:
 
 ```kotlin
 // Correct
@@ -62,19 +97,25 @@ log.info("Stored snapshot {}", snapshotId)
 
 ## 5. Testing, Coverage & Static Analysis
 
-- **Unit Test Framework:** **JUnit 5** (`useJUnitPlatform()`) + `kotlin-test-junit`
-- **Mocking Library:** **Mockito Kotlin** (`org.mockito.kotlin:mockito-kotlin`)
+- **Unit Test Framework:** **JUnit 5** (`useJUnitPlatform()`) + `kotlin-test-junit` + **AssertJ** (`Assertions.assertThat`)
+- **Mocking Library:** **Mockito** (`@Mock`, `@InjectMocks`, `MockitoAnnotations.openMocks(this)`) + **Mockito Kotlin** (`org.mockito.kotlin:mockito-kotlin`), and **MockK** (`io.mockk`) where static/object mocking is needed
 - **Integration Tests:** `spring-boot-starter-test` with **H2** (`com.h2database:h2`) or Testcontainers PostgreSQL + `flyway-spring-test`
-- **Code Coverage:** **JaCoCo** plugin configured on all Gradle modules
-- **Static Analysis:** **SonarQube** (`org.sonarqube`)
+- **Code Coverage:** **JaCoCo** Maven plugin (`0.8.12`) configured across all modules
+- **Static Analysis:** **SonarQube** Maven plugin (`sonar-maven-plugin` `3.9.1.2184`)
+- **Dependency Hygiene:** Exclude `commons-logging` where applicable (e.g., transitive dependencies)
 
 ---
 
-## 6. Clean Code & Module Design Rules
+## 6. Clean Code & Repository Structure Rules
 
-1. **Multi-Module Clean Boundaries:** Keep `crashplay-annotations` (<10 KB, zero transitive deps), `crashplay-agent` (shaded ByteBuddy + serializer), `crashplay-server` (Spring Boot control plane), `crashplay-sandbox` (JDWP/Objenesis runner), and `crashplay-web` (Next.js) cleanly separated.
-2. **Fail-Open in Production Agent:** Any exception inside CrashPlay's agent instrumentation or serializer **must** be caught, rate-limit logged (`methodName - ...`), and swallowed so it **never** alters the host application's control flow or throws CrashPlay errors to end users.
-3. **Configuration Discipline:** Keep environment-specific secrets/URLs in `.env` / `.local.env` files (gitignored); never hardcode credentials in `application.yml` or source files.
-4. **Frontend Alignment (`crashplay-web`):**
+1. **Separated Backend / Frontend / Infra Layout:**
+   - `backend/` — Multi-module **Maven** workspace (`crashplay-annotations`, `crashplay-agent`, `crashplay-replay-core`, `crashplay-server`, `crashplay-sandbox`, `crashplay-sample-app`)
+   - `frontend/` — Standalone Next.js + TypeScript dashboard (`crashplay-web`)
+   - `infra/` — Docker Compose & deployment manifests (`postgres`, `minio`, `redis`)
+   - `docs/` — Architecture, specs, guidelines, task breakdown
+2. **Feature Branch & PR Workflow:** Every task/feature is developed on its own branch (e.g., `feat/1-backend-maven-and-flyway`) and submitted via Pull Request for review before merging into `main`.
+3. **Fail-Open in Production Agent:** Any exception inside CrashPlay's agent instrumentation or serializer **must** be caught, rate-limit logged (`methodName - ...`), and swallowed so it **never** alters the host application's control flow or throws CrashPlay errors to end users.
+4. **Configuration Discipline:** Keep environment-specific secrets/URLs in `.env` / `.local.env` files (gitignored); never hardcode credentials in `application.yml` or source files.
+5. **Frontend Alignment (`frontend/`):**
    - **Next.js (App Router) + React + TypeScript (`strict: true`)**
    - Same **2-space indentation**, `lf`, UTF-8, no unused imports, ESLint + Prettier aligned with `.editorconfig`.
