@@ -25,6 +25,7 @@ This directory breaks down the product concept, feasibility, market landscape, t
 | [08-detailed-architecture-blueprint.md](./08-detailed-architecture-blueprint.md) | **Deep-Dive Blueprint** | Plain-English + engineering breakdown of all 5 CrashPlay layers (Agent, Collector, Sandbox + JDWP Bridge, Web IDE, IntelliJ Plugin). |
 | [09-database-schema-and-api-contracts.md](./09-database-schema-and-api-contracts.md) | **DB Schema & APIs** | Concrete PostgreSQL DDL, S3 snapshot JSON schema, REST ingest/portal APIs, and WebSocket debugger protocol. |
 | [10-coding-guidelines.md](./10-coding-guidelines.md) | **Coding Guidelines** | Exact Kotlin 2.1.10 / Java 21 / Spring Boot 3.4.2 standards, 2-space `.editorconfig`, `methodName - message` logging, Flyway, JUnit 5 + `mockito-kotlin`, JaCoCo/SonarQube rules. |
+| [11-task-breakdown-by-commit.md](./11-task-breakdown-by-commit.md) | **Task Breakdown** | Atomic commit-by-commit build plan (Commits 1–26 across Phases 0–3) with exact deliverables and verification criteria. |
 
 ---
 
@@ -44,5 +45,5 @@ Our Product ("Flight-Recorded Production Replay Debugger"):
                                       │
                                       ▼
                              Method executes deterministically with recorded prod inputs & stubbed DB rows;
-                             Dev steps through lines, spots Line 395 bug, edits code, and verifies fix in seconds.
+                             Dev steps through lines, spots Line 120 bug, edits code, and verifies fix in seconds.
 ```
