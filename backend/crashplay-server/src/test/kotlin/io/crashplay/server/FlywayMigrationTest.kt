@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 
 /**
- * Verifies that Flyway applies V1 database migrations cleanly on startup.
+ * Verifies that Flyway applies V1 database migrations and seed data cleanly on startup.
  *
  * @author Shashwat Singh
  */
@@ -22,18 +22,29 @@ class FlywayMigrationTest {
   private lateinit var jdbcTemplate: JdbcTemplate
 
   /**
-   * Checks that all six core CrashPlay tables are created by Flyway V1 migration.
+   * Checks that all core tables, foreign keys, and lookup seed rows are created by Flyway V1.
    */
   @Test
-  fun `flyway V1 migration creates all core CrashPlay tables`() {
+  fun `flyway V1 migration creates all core CrashPlay tables and lookup seeds`() {
     val tables = jdbcTemplate.queryForList(
       "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'public'",
       String::class.java
     )
-    log.info("flywayV1MigrationCreatesAllCoreCrashPlayTables - Found tables={}", tables)
+    val typeGroupCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM type_group", Int::class.java)
+    val typeCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM type", Int::class.java)
+
+    log.info(
+      "flywayV1MigrationCreatesAllCoreCrashPlayTablesAndLookupSeeds - tables={} typeGroups={} types={}",
+      tables,
+      typeGroupCount,
+      typeCount
+    )
 
     assertThat(tables).contains(
       "flyway_schema_history",
+      "type_group",
+      "type",
+      "users",
       "projects",
       "crash_issues",
       "crash_snapshots",
@@ -41,5 +52,7 @@ class FlywayMigrationTest {
       "recording_rules",
       "replay_sessions"
     )
+    assertThat(typeGroupCount).isEqualTo(6)
+    assertThat(typeCount).isEqualTo(20)
   }
 }

@@ -35,6 +35,7 @@
     <jacoco.plugin.version>0.8.14</jacoco.plugin.version>
     <sonar.plugin.version>3.9.1.2184</sonar.plugin.version>
     <postgresql.driver.version>42.7.5</postgresql.driver.version>
+    <mybatis.starter.version>3.0.3</mybatis.starter.version>
     <springdoc.version>2.8.4</springdoc.version>
     <mockito.kotlin.version>5.4.0</mockito.kotlin.version>
     <sonar.java.coveragePlugin>jacoco</sonar.java.coveragePlugin>
@@ -47,6 +48,17 @@
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
         <version>${postgresql.driver.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.mybatis.spring.boot</groupId>
+        <artifactId>mybatis-spring-boot-starter</artifactId>
+        <version>${mybatis.starter.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.mybatis.spring.boot</groupId>
+        <artifactId>mybatis-spring-boot-starter-test</artifactId>
+        <version>${mybatis.starter.version}</version>
+        <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>org.springdoc</groupId>

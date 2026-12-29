@@ -83,13 +83,22 @@ log.info("Stored snapshot {}", snapshotId)
 
 ---
 
-## 4. Database & Migration Standards
+## 4. Database, MyBatis & Migration Standards
 
 - **Primary Database:** **PostgreSQL** (`42.7.5` driver)
+- **Data Access:** **MyBatis (`3.0.3`) + Spring JDBC** (avoid Hibernate/JPA in `crashplay-server`; use explicit SQL mappers)
 - **Schema Migrations:** **Flyway** (`flyway-database-postgresql`)
   - Location: `src/main/resources/db/migration/`
   - Naming: `V<seq>__<short_snake_case_description>.sql` (e.g., `V1__init_crashplay_schema.sql`)
   - Never modify an already-applied migration file; always create a new versioned migration.
+  - **Foreign Key Convention:** Never use inline `REFERENCES`; always add explicit named constraints via `ALTER TABLE`:
+    ```sql
+    ALTER TABLE crash_issues
+      ADD CONSTRAINT crash_issues_project_id_fk
+      FOREIGN KEY (project_id) REFERENCES projects(id);
+    ```
+  - **Lookup / Status Enums:** Store finite statuses/types (issue status, environment, artifact type, build tool, session status) in `type_group` and `type` tables and reference them via `INT` foreign keys (`status_id`, `environment_id`, etc.) instead of raw strings.
+  - **SQL Documentation:** Add `COMMENT ON TABLE` and `COMMENT ON COLUMN` statements for every table and column.
 - **Caching / Session State:** Spring Data Redis (`spring-boot-starter-data-redis`)
 - **Object Storage:** AWS SDK v2 (`software.amazon.awssdk:s3-transfer-manager`) compatible with **MinIO** (local/VPC) and **AWS S3** (cloud).
 
@@ -115,7 +124,7 @@ log.info("Stored snapshot {}", snapshotId)
    - `docs/` — Architecture, specs, guidelines, task breakdown
 2. **Feature Branch & PR Workflow:** Every task/feature is developed on its own branch (e.g., `feat/1-backend-maven-and-flyway`) and submitted via Pull Request for review before merging into `main`.
 3. **Fail-Open in Production Agent:** Any exception inside CrashPlay's agent instrumentation or serializer **must** be caught, rate-limit logged (`methodName - ...`), and swallowed so it **never** alters the host application's control flow or throws CrashPlay errors to end users.
-4. **Configuration Discipline:** Keep environment-specific secrets/URLs in `.env` / `.local.env` files (gitignored); never hardcode credentials in `application.yml` or source files.
+4. **Configuration Discipline:** Resolve all datasource, server, and integration settings via environment variables (`${PG_PRIMARY_HOST}`, `${PG_PORT}`, `${PG_PRIMARY_DB}`, etc.) in `application.yml` without hardcoded fallback credentials; keep local values in `.env` / `.local.env` files (gitignored).
 5. **Frontend Alignment (`frontend/`):**
    - **Next.js (App Router) + React + TypeScript (`strict: true`)**
    - Same **2-space indentation**, `lf`, UTF-8, no unused imports, ESLint + Prettier aligned with `.editorconfig`.
