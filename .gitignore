@@ -1,0 +1,37 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+
+# Env & Secrets
+.env
+.env.*
+!.env.example
+.local.env
+.dev.env
+.staging.env
+.prod.env
+
+# JVM / Gradle / Maven
+*.class
+*.jar
+*.war
+*.log
+.gradle/
+build/
+**/build/
+target/
+out/
+.kotlin/
+
+# Node / Next.js (crashplay-web)
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+
+# CrashPlay local snapshots / sandbox cache
+.crashplay/
