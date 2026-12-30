@@ -24,8 +24,9 @@ This directory breaks down the product concept, feasibility, market landscape, t
 | [07-proposed-design-and-spec.md](./07-proposed-design-and-spec.md) | **Proposed Design Spec** | Captures the agreed opt-in `@CrashPlay` annotation approach, exception-only DB flush, test-style auto-mocking, Git commit-ID pinning, and Monaco Web IDE + JDWP debugger design. |
 | [08-detailed-architecture-blueprint.md](./08-detailed-architecture-blueprint.md) | **Deep-Dive Blueprint** | Plain-English + engineering breakdown of all 5 CrashPlay layers (Agent, Collector, Sandbox + JDWP Bridge, Web IDE, IntelliJ Plugin). |
 | [09-database-schema-and-api-contracts.md](./09-database-schema-and-api-contracts.md) | **DB Schema & APIs** | Concrete PostgreSQL DDL, S3 snapshot JSON schema, REST ingest/portal APIs, and WebSocket debugger protocol. |
-| [10-coding-guidelines.md](./10-coding-guidelines.md) | **Coding Guidelines** | Exact Kotlin 2.1.10 / Java 21 / Spring Boot 3.4.2 standards, 2-space `.editorconfig`, `methodName - message` logging, Flyway, JUnit 5 + `mockito-kotlin`, JaCoCo/SonarQube rules. |
+| [10-coding-guidelines.md](./10-coding-guidelines.md) | **Coding Guidelines** | Exact Maven-only, Kotlin 2.1.10 / Java 21 / Spring Boot 3.4.2 standards, 2-space `.editorconfig`, `@author` + method KDocs, `methodName - message` logging, Flyway, JUnit 5 + `mockito-kotlin`, JaCoCo/SonarQube rules. |
 | [11-task-breakdown-by-commit.md](./11-task-breakdown-by-commit.md) | **Task Breakdown** | Atomic commit-by-commit build plan (Commits 1–26 across Phases 0–3) with exact deliverables and verification criteria. |
+| [type-registry.csv](./type-registry.csv) | **Type ID Registry** | Excel-friendly CSV tracking all `type_group` and sequential `type` IDs (`1..20`) to prevent ID collisions across developers. |
 
 ---
 

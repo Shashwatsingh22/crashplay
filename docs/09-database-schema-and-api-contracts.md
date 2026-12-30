@@ -4,96 +4,21 @@
 
 ---
 
-## 1. PostgreSQL Schema (`crashplay-server`)
+## 1. PostgreSQL Schema (`crashplay-server`, MyBatis + Flyway V1)
 
-```sql
--- 1. Projects / Services onboarded to CrashPlay
-CREATE TABLE projects (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name            VARCHAR(120) NOT NULL,
-    slug            VARCHAR(120) UNIQUE NOT NULL,
-    api_key_hash    VARCHAR(128) NOT NULL,
-    git_provider    VARCHAR(32),               -- 'GITHUB' | 'GITLAB' | 'BITBUCKET'
-    git_repo_url    TEXT,
-    default_branch  VARCHAR(64) DEFAULT 'main',
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+> **Conventions:** All lookup/status enums use `type_group` + `type` (`INT` foreign keys). All foreign keys use explicit `ALTER TABLE ... ADD CONSTRAINT <table>_<column>_fk` naming, and all tables/columns include `COMMENT ON` documentation. See [V1__init_crashplay_schema.sql](../backend/crashplay-server/src/main/resources/db/migration/V1__init_crashplay_schema.sql) for the full executable DDL and seed data.
 
--- 2. Grouped Crash Issues (like Sentry Issue grouping)
-CREATE TABLE crash_issues (
-    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id       UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    fingerprint      VARCHAR(64) NOT NULL,     -- sha256(service + exceptionType + class + method + line)
-    exception_type   VARCHAR(255) NOT NULL,    -- e.g., java.lang.NullPointerException
-    exception_msg    TEXT,
-    class_name       VARCHAR(500) NOT NULL,
-    method_name      VARCHAR(255) NOT NULL,
-    line_number      INT NOT NULL,
-    status           VARCHAR(32) NOT NULL DEFAULT 'OPEN', -- 'OPEN' | 'RESOLVED' | 'IGNORED'
-    occurrence_count BIGINT NOT NULL DEFAULT 1,
-    first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (project_id, fingerprint)
-);
+Core tables:
+- `type_group` & `type` — Lookup categories (`Crash Issue Status`, `Runtime Environment`, `Build Artifact Type`, `Build Tool`, `Replay Session Status`, `Git Provider`), using sequential IDs `1..20` tracked in [type-registry.csv](./type-registry.csv)
+- `users` — CrashPlay portal users (`id`, `email`, `full_name`)
+- `projects` — Onboarded services (`id`, `name`, `slug`, `api_key_hash`, `git_provider_id`, `git_repo_url`, `default_branch`)
+- `crash_issues` — Deduplicated issue groups by SHA-256 `fingerprint` (`status_id` → `type`, `exception_type` kept as `VARCHAR(255)` for arbitrary runtime exceptions)
+- `storage_objects` — Central S3/MinIO object registry (`bucket_name`, `object_key`, `size_bytes`, `content_type`, `compression`, `checksum_sha256`)
+- `crash_snapshots` — Individual crash occurrences (`environment_id` → `type`, `git_commit_sha`, `trace_id`, `storage_object_id` → `storage_objects`, `replay_ready`, `tags` JSONB)
+- `build_artifacts` — Maps `git_commit_sha` → compiled artifact (`artifact_type_id`, `build_tool_id` → `type`)
+- `replay_sessions` — Active/historical Web IDE debug sessions (`snapshot_id`, `user_id` → `users`, `sandbox_pod_id` runtime pod/container ID, `status_id` → `type`)
 
--- 3. Individual Captured Crash Snapshots (Metadata in PG, Heavy Blob in S3)
-CREATE TABLE crash_snapshots (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id      UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    issue_id        UUID NOT NULL REFERENCES crash_issues(id) ON DELETE CASCADE,
-    environment     VARCHAR(64) NOT NULL,      -- 'production' | 'staging'
-    service_name    VARCHAR(120) NOT NULL,
-    git_commit_sha  VARCHAR(64) NOT NULL,      -- Exact commit running in prod!
-    trace_id        VARCHAR(64),
-    s3_blob_key     TEXT NOT NULL,             -- e.g. snapshots/{projectId}/{id}.json.zst
-    payload_bytes   INT NOT NULL,
-    replay_ready    BOOLEAN NOT NULL DEFAULT true,
-    tags            JSONB NOT NULL DEFAULT '{}'::jsonb, -- e.g. {"clientId": "123", "userId": "u1"}
-    occurred_at     TIMESTAMPTZ NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_snapshots_issue_time ON crash_snapshots (issue_id, occurred_at DESC);
-CREATE INDEX idx_snapshots_commit ON crash_snapshots (project_id, git_commit_sha);
-CREATE INDEX idx_snapshots_tags_gin ON crash_snapshots USING GIN (tags);
-
--- 4. Build Artifacts / Classpath Registry (links git_commit_sha -> JAR/Docker for Replay)
-CREATE TABLE build_artifacts (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id      UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    git_commit_sha  VARCHAR(64) NOT NULL,
-    artifact_type   VARCHAR(32) NOT NULL,      -- 'DOCKER_IMAGE' | 'FAT_JAR' | 'GIT_SOURCE'
-    artifact_uri    TEXT NOT NULL,             -- e.g. ecr.../api:a1b2c3d4 or s3://.../app.jar
-    build_tool      VARCHAR(32),               -- 'GRADLE' | 'MAVEN'
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (project_id, git_commit_sha, artifact_type)
-);
-
--- 5. Dynamic Remote Recording Rules (opt-in extra methods without redeploy)
-CREATE TABLE recording_rules (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    project_id      UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    class_pattern   VARCHAR(500) NOT NULL,
-    method_pattern  VARCHAR(255) NOT NULL,
-    capture_lines   INT[] DEFAULT '{}',        -- Optional line numbers for extra local var probes
-    enabled         BOOLEAN NOT NULL DEFAULT true,
-    expires_at      TIMESTAMPTZ,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- 6. Active & Historical Web IDE Replay Sessions
-CREATE TABLE replay_sessions (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    snapshot_id     UUID NOT NULL REFERENCES crash_snapshots(id) ON DELETE CASCADE,
-    user_id         VARCHAR(128) NOT NULL,
-    sandbox_pod_id  VARCHAR(128),
-    status          VARCHAR(32) NOT NULL,      -- 'STARTING' | 'PAUSED' | 'RUNNING' | 'COMPLETED' | 'FAILED'
-    modified_files  JSONB DEFAULT '{}'::jsonb, -- Optional patched code tested in session
-    custom_stubs    JSONB DEFAULT '[]'::jsonb, -- User-edited mock return values
-    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    ended_at        TIMESTAMPTZ
-);
-```
+*(Post-MVP: `recording_rules` for remote annotation-free recording will be added in a later migration after MVP works end-to-end.)*
 
 ---
 

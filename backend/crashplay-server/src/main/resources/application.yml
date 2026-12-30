@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: crashplay-server
+  datasource:
+    url: jdbc:postgresql://${PG_PRIMARY_HOST}:${PG_PORT}/${PG_PRIMARY_DB}
+    username: ${PG_PRIMARY_USER}
+    password: ${PG_PRIMARY_PASSWORD}
+  flyway:
+    enabled: ${FLYWAY_MIGRATION_ENABLED}
+    locations: ${FLYWAY_MIGRATION_PATH}
+    baseline-on-migrate: true
+
+mybatis:
+  mapper-locations: classpath*:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+server:
+  port: ${SERVER_PORT}
+  servlet:
+    context-path: /v1
