@@ -13,11 +13,12 @@ Core tables:
 - `users` — CrashPlay portal users (`id`, `email`, `full_name`)
 - `projects` — Onboarded services (`id`, `name`, `slug`, `api_key_hash`, `git_provider_id`, `git_repo_url`, `default_branch`)
 - `crash_issues` — Deduplicated issue groups by SHA-256 `fingerprint` (`status_id` → `type`, `exception_type` kept as `VARCHAR(255)` for arbitrary runtime exceptions)
-- `storage_objects` — Central S3/MinIO object registry (`bucket_name`, `object_key`, `size_bytes`, `content_type`, `compression`, `checksum_sha256`, `storage_region`)
+- `storage_objects` — Central S3/MinIO object registry (`bucket_name`, `object_key`, `size_bytes`, `content_type`, `compression`, `checksum_sha256`)
 - `crash_snapshots` — Individual crash occurrences (`environment_id` → `type`, `git_commit_sha`, `trace_id`, `storage_object_id` → `storage_objects`, `replay_ready`, `tags` JSONB)
 - `build_artifacts` — Maps `git_commit_sha` → compiled artifact (`artifact_type_id`, `build_tool_id` → `type`)
-- `recording_rules` — Remote dashboard rules allowing the agent to record unannotated methods without code changes or redeploys (`capture_lines` JSONB, `enabled`, `expires_at`)
 - `replay_sessions` — Active/historical Web IDE debug sessions (`snapshot_id`, `user_id` → `users`, `sandbox_pod_id` runtime pod/container ID, `status_id` → `type`)
+
+*(Post-MVP: `recording_rules` for remote annotation-free recording will be added in a later migration after MVP works end-to-end.)*
 
 ---
 

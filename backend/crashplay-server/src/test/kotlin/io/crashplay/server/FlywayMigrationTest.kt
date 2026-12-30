@@ -50,9 +50,9 @@ class FlywayMigrationTest {
       "storage_objects",
       "crash_snapshots",
       "build_artifacts",
-      "recording_rules",
       "replay_sessions"
     )
+    assertThat(tables).doesNotContain("recording_rules")
     assertThat(typeGroupCount).isEqualTo(6)
     assertThat(typeCount).isEqualTo(20)
   }

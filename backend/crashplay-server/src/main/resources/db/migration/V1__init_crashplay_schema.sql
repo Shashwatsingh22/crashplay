@@ -114,7 +114,6 @@ CREATE TABLE storage_objects (
   content_type    VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
   compression     VARCHAR(32),
   checksum_sha256 VARCHAR(64),
-  storage_region  VARCHAR(64),
   created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_storage_objects_bucket_key UNIQUE (bucket_name, object_key)
 );
@@ -127,7 +126,6 @@ COMMENT ON COLUMN storage_objects.size_bytes IS 'Stored object size in bytes (af
 COMMENT ON COLUMN storage_objects.content_type IS 'MIME type of the stored object (e.g., application/json, application/zstd).';
 COMMENT ON COLUMN storage_objects.compression IS 'Optional compression algorithm applied to the payload (e.g., zstd, gzip, or null if uncompressed).';
 COMMENT ON COLUMN storage_objects.checksum_sha256 IS 'Optional SHA-256 checksum of the stored bytes for integrity verification.';
-COMMENT ON COLUMN storage_objects.storage_region IS 'Cloud/object-store region where the bucket lives (e.g., ap-south-1, or local for MinIO).';
 COMMENT ON COLUMN storage_objects.created_at IS 'Timestamp when the object record was registered.';
 
 CREATE TABLE crash_snapshots (
@@ -209,31 +207,6 @@ COMMENT ON COLUMN build_artifacts.artifact_type_id IS 'Foreign key to type(id) (
 COMMENT ON COLUMN build_artifacts.artifact_uri IS 'Registry URI or storage path to the artifact (e.g., s3://..., ecr.../api:sha).';
 COMMENT ON COLUMN build_artifacts.build_tool_id IS 'Optional foreign key to type(id) (group 4: MAVEN, GRADLE) indicating how to incrementally recompile edited files in sandbox.';
 COMMENT ON COLUMN build_artifacts.created_at IS 'Timestamp when CI registered the artifact.';
-
-CREATE TABLE recording_rules (
-  id              UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  project_id      UUID NOT NULL,
-  class_pattern   VARCHAR(500) NOT NULL,
-  method_pattern  VARCHAR(255) NOT NULL,
-  capture_lines   JSONB NOT NULL DEFAULT '[]',
-  enabled         BOOLEAN NOT NULL DEFAULT true,
-  expires_at      TIMESTAMP WITH TIME ZONE,
-  created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-ALTER TABLE recording_rules
-  ADD CONSTRAINT recording_rules_project_id_fk
-  FOREIGN KEY (project_id) REFERENCES projects(id);
-
-COMMENT ON TABLE recording_rules IS 'Lets you turn CrashPlay recording ON for any method from the dashboard without editing code or redeploying. The agent checks this table every ~30s and starts capturing the listed class/method (and optional line numbers) until disabled or expires_at passes.';
-COMMENT ON COLUMN recording_rules.id IS 'Unique UUID identifier for the remote recording rule.';
-COMMENT ON COLUMN recording_rules.project_id IS 'Foreign key to projects(id) to which this rule applies.';
-COMMENT ON COLUMN recording_rules.class_pattern IS 'Which class to start recording (e.g., com.acme.orders.PaymentService).';
-COMMENT ON COLUMN recording_rules.method_pattern IS 'Which method inside that class to record (e.g., applyCoupon).';
-COMMENT ON COLUMN recording_rules.capture_lines IS 'Optional extra line numbers (JSON array, e.g., [42, 58]) where variable values should also be captured before a crash.';
-COMMENT ON COLUMN recording_rules.enabled IS 'Turns this rule ON (true) or OFF (false).';
-COMMENT ON COLUMN recording_rules.expires_at IS 'Optional time when CrashPlay automatically stops watching this method (so temporary debugging turns itself off).';
-COMMENT ON COLUMN recording_rules.created_at IS 'Timestamp when the rule was created.';
 
 CREATE TABLE replay_sessions (
   id              UUID DEFAULT gen_random_uuid() PRIMARY KEY,
