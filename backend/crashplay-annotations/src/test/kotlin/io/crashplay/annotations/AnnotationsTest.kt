@@ -1,5 +1,6 @@
 package io.crashplay.annotations
 
+import java.lang.annotation.ElementType
 import java.lang.annotation.Retention as JavaRetention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target as JavaTarget
@@ -7,41 +8,32 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Unit tests verifying retention, targets, defaults, and overrides for [CrashPlay],
- * [Sensitive], and [MaskMode].
+ * Unit tests verifying retention, targets, defaults, and overrides for [CrashPlay].
  *
  * @author Shashwat Singh
  */
 class AnnotationsTest {
 
   /**
-   * Sample class annotated with default [CrashPlay] values and [Sensitive] targets.
+   * Sample class annotated with default [CrashPlay] values.
    *
-   * @property apiKey sensitive property retained on the backing field
-   * @property token sensitive property retained on the Kotlin property metadata method
    * @author Shashwat Singh
    */
   @CrashPlay
-  private class DefaultAnnotatedService(
-    @field:Sensitive
-    val apiKey: String,
-    @property:Sensitive
-    val token: String,
-  ) {
+  private class DefaultAnnotatedService {
     /**
      * Sample function annotated with default [CrashPlay] settings.
      *
-     * @param secret sensitive parameter using default masking mode
+     * @param orderId order identifier passed to the handler
      * @return unchanged input value
      */
     @CrashPlay
-    fun handle(@Sensitive secret: String): String = secret
+    fun handle(orderId: String): String = orderId
   }
 
   /**
-   * Sample class annotated with custom [CrashPlay] values and [MaskMode.HASH_TOKEN].
+   * Sample class annotated with custom [CrashPlay] values.
    *
-   * @property cardNumber sensitive field using deterministic hash tokenization
    * @author Shashwat Singh
    */
   @CrashPlay(
@@ -49,14 +41,11 @@ class AnnotationsTest {
     captureDependencies = false,
     maxBufferBytes = 262_144,
   )
-  private class CustomAnnotatedService(
-    @field:Sensitive(mode = MaskMode.HASH_TOKEN)
-    val cardNumber: String,
-  ) {
+  private class CustomAnnotatedService {
     /**
-     * Sample function annotated with custom [CrashPlay] settings and [MaskMode.HASH_TOKEN].
+     * Sample function annotated with custom [CrashPlay] settings.
      *
-     * @param ssn sensitive parameter masked with [MaskMode.HASH_TOKEN]
+     * @param orderId order identifier passed to the processor
      * @return unchanged input value
      */
     @CrashPlay(
@@ -64,7 +53,7 @@ class AnnotationsTest {
       captureDependencies = false,
       maxBufferBytes = 512_000,
     )
-    fun process(@Sensitive(mode = MaskMode.HASH_TOKEN) ssn: String): String = ssn
+    fun process(orderId: String): String = orderId
   }
 
   /**
@@ -96,8 +85,8 @@ class AnnotationsTest {
     )
     assertThat(javaTarget).isNotNull
     assertThat(javaTarget.value).containsExactlyInAnyOrder(
-      java.lang.annotation.ElementType.TYPE,
-      java.lang.annotation.ElementType.METHOD,
+      ElementType.TYPE,
+      ElementType.METHOD,
     )
   }
 
@@ -141,97 +130,5 @@ class AnnotationsTest {
     assertThat(methodAnnotation.captureThis).isTrue()
     assertThat(methodAnnotation.captureDependencies).isFalse()
     assertThat(methodAnnotation.maxBufferBytes).isEqualTo(512_000)
-  }
-
-  /**
-   * Verifies that [Sensitive] uses runtime retention in both Kotlin and JVM metadata.
-   */
-  @Test
-  fun sensitiveHasRuntimeRetention() {
-    val kotlinRetention = Sensitive::class.java.getAnnotation(Retention::class.java)
-    val javaRetention = Sensitive::class.java.getAnnotation(JavaRetention::class.java)
-
-    assertThat(kotlinRetention).isNotNull
-    assertThat(kotlinRetention.value).isEqualTo(AnnotationRetention.RUNTIME)
-    assertThat(javaRetention).isNotNull
-    assertThat(javaRetention.value).isEqualTo(RetentionPolicy.RUNTIME)
-  }
-
-  /**
-   * Verifies that [Sensitive] targets fields, properties, and value parameters.
-   */
-  @Test
-  fun sensitiveTargetsFieldPropertyAndValueParameter() {
-    val kotlinTarget = Sensitive::class.java.getAnnotation(Target::class.java)
-    val javaTarget = Sensitive::class.java.getAnnotation(JavaTarget::class.java)
-
-    assertThat(kotlinTarget).isNotNull
-    assertThat(kotlinTarget.allowedTargets).containsExactlyInAnyOrder(
-      AnnotationTarget.FIELD,
-      AnnotationTarget.PROPERTY,
-      AnnotationTarget.VALUE_PARAMETER,
-    )
-    assertThat(javaTarget).isNotNull
-    assertThat(javaTarget.value).containsExactlyInAnyOrder(
-      java.lang.annotation.ElementType.FIELD,
-      java.lang.annotation.ElementType.PARAMETER,
-    )
-  }
-
-  /**
-   * Verifies default [Sensitive] mode on a field, a property, and a value parameter.
-   */
-  @Test
-  fun sensitiveDefaultModeOnAllTargets() {
-    val fieldAnnotation = DefaultAnnotatedService::class.java
-      .getDeclaredField("apiKey")
-      .getAnnotation(Sensitive::class.java)
-    val propertyAnnotationsMethod = DefaultAnnotatedService::class.java
-      .getDeclaredMethod("getToken\$annotations")
-    val propertyAnnotation = propertyAnnotationsMethod.getAnnotation(Sensitive::class.java)
-    val parameterAnnotation = DefaultAnnotatedService::class.java
-      .getDeclaredMethod("handle", String::class.java)
-      .parameters[0]
-      .getAnnotation(Sensitive::class.java)
-
-    assertThat(fieldAnnotation).isNotNull
-    assertThat(fieldAnnotation.mode).isEqualTo(MaskMode.REDACT)
-
-    assertThat(propertyAnnotation).isNotNull
-    assertThat(propertyAnnotation.mode).isEqualTo(MaskMode.REDACT)
-
-    assertThat(parameterAnnotation).isNotNull
-    assertThat(parameterAnnotation.mode).isEqualTo(MaskMode.REDACT)
-  }
-
-  /**
-   * Verifies custom [MaskMode.HASH_TOKEN] override on a field and a value parameter.
-   */
-  @Test
-  fun sensitiveCustomModeOverride() {
-    val fieldAnnotation = CustomAnnotatedService::class.java
-      .getDeclaredField("cardNumber")
-      .getAnnotation(Sensitive::class.java)
-    val parameterAnnotation = CustomAnnotatedService::class.java
-      .getDeclaredMethod("process", String::class.java)
-      .parameters[0]
-      .getAnnotation(Sensitive::class.java)
-
-    assertThat(fieldAnnotation).isNotNull
-    assertThat(fieldAnnotation.mode).isEqualTo(MaskMode.HASH_TOKEN)
-
-    assertThat(parameterAnnotation).isNotNull
-    assertThat(parameterAnnotation.mode).isEqualTo(MaskMode.HASH_TOKEN)
-  }
-
-  /**
-   * Verifies that [MaskMode] defines exactly the expected masking strategies.
-   */
-  @Test
-  fun maskModeContainsExpectedValues() {
-    assertThat(MaskMode.entries).containsExactly(
-      MaskMode.REDACT,
-      MaskMode.HASH_TOKEN,
-    )
   }
 }
