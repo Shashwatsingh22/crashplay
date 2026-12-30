@@ -32,27 +32,19 @@ class AnnotationsTest {
   }
 
   /**
-   * Sample class annotated with custom [CrashPlay] values.
+   * Sample class annotated with a custom [CrashPlay.maxBufferBytes] value.
    *
    * @author Shashwat Singh
    */
-  @CrashPlay(
-    captureThis = false,
-    captureDependencies = false,
-    maxBufferBytes = 262_144,
-  )
+  @CrashPlay(maxBufferBytes = 262_144)
   private class CustomAnnotatedService {
     /**
-     * Sample function annotated with custom [CrashPlay] settings.
+     * Sample function annotated with a custom [CrashPlay.maxBufferBytes] value.
      *
      * @param orderId order identifier passed to the processor
      * @return unchanged input value
      */
-    @CrashPlay(
-      captureThis = true,
-      captureDependencies = false,
-      maxBufferBytes = 512_000,
-    )
+    @CrashPlay(maxBufferBytes = 512_000)
     fun process(orderId: String): String = orderId
   }
 
@@ -91,7 +83,7 @@ class AnnotationsTest {
   }
 
   /**
-   * Verifies default parameter values for [CrashPlay] on both a class and a function.
+   * Verifies the default [CrashPlay.maxBufferBytes] value on both a class and a function.
    */
   @Test
   fun crashPlayDefaultsOnClassAndFunction() {
@@ -101,18 +93,14 @@ class AnnotationsTest {
       .getAnnotation(CrashPlay::class.java)
 
     assertThat(classAnnotation).isNotNull
-    assertThat(classAnnotation.captureThis).isTrue()
-    assertThat(classAnnotation.captureDependencies).isTrue()
     assertThat(classAnnotation.maxBufferBytes).isEqualTo(1_048_576)
 
     assertThat(methodAnnotation).isNotNull
-    assertThat(methodAnnotation.captureThis).isTrue()
-    assertThat(methodAnnotation.captureDependencies).isTrue()
     assertThat(methodAnnotation.maxBufferBytes).isEqualTo(1_048_576)
   }
 
   /**
-   * Verifies custom override values for [CrashPlay] on both a class and a function.
+   * Verifies custom [CrashPlay.maxBufferBytes] overrides on both a class and a function.
    */
   @Test
   fun crashPlayCustomOverridesOnClassAndFunction() {
@@ -122,13 +110,9 @@ class AnnotationsTest {
       .getAnnotation(CrashPlay::class.java)
 
     assertThat(classAnnotation).isNotNull
-    assertThat(classAnnotation.captureThis).isFalse()
-    assertThat(classAnnotation.captureDependencies).isFalse()
     assertThat(classAnnotation.maxBufferBytes).isEqualTo(262_144)
 
     assertThat(methodAnnotation).isNotNull
-    assertThat(methodAnnotation.captureThis).isTrue()
-    assertThat(methodAnnotation.captureDependencies).isFalse()
     assertThat(methodAnnotation.maxBufferBytes).isEqualTo(512_000)
   }
 }
