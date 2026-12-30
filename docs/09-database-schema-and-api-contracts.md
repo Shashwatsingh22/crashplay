@@ -9,13 +9,14 @@
 > **Conventions:** All lookup/status enums use `type_group` + `type` (`INT` foreign keys). All foreign keys use explicit `ALTER TABLE ... ADD CONSTRAINT <table>_<column>_fk` naming, and all tables/columns include `COMMENT ON` documentation. See [V1__init_crashplay_schema.sql](../backend/crashplay-server/src/main/resources/db/migration/V1__init_crashplay_schema.sql) for the full executable DDL and seed data.
 
 Core tables:
-- `type_group` & `type` — Lookup categories (`Crash Issue Status`, `Runtime Environment`, `Build Artifact Type`, `Build Tool`, `Replay Session Status`, `Git Provider`)
+- `type_group` & `type` — Lookup categories (`Crash Issue Status`, `Runtime Environment`, `Build Artifact Type`, `Build Tool`, `Replay Session Status`, `Git Provider`), using sequential IDs `1..20` tracked in [type-registry.csv](./type-registry.csv)
 - `users` — CrashPlay portal users (`id`, `email`, `full_name`)
 - `projects` — Onboarded services (`id`, `name`, `slug`, `api_key_hash`, `git_provider_id`, `git_repo_url`, `default_branch`)
 - `crash_issues` — Deduplicated issue groups by SHA-256 `fingerprint` (`status_id` → `type`, `exception_type` kept as `VARCHAR(255)` for arbitrary runtime exceptions)
-- `crash_snapshots` — Individual crash occurrences (`environment_id` → `type`, `git_commit_sha`, `trace_id`, `s3_blob_key`, `replay_ready`, `tags` JSONB)
+- `storage_objects` — Central S3/MinIO object registry (`bucket_name`, `object_key`, `size_bytes`, `content_type`, `compression`, `checksum_sha256`, `storage_region`)
+- `crash_snapshots` — Individual crash occurrences (`environment_id` → `type`, `git_commit_sha`, `trace_id`, `storage_object_id` → `storage_objects`, `replay_ready`, `tags` JSONB)
 - `build_artifacts` — Maps `git_commit_sha` → compiled artifact (`artifact_type_id`, `build_tool_id` → `type`)
-- `recording_rules` — Remote dynamic probe rules for unannotated classes/methods (`capture_lines` JSONB)
+- `recording_rules` — Remote dashboard rules allowing the agent to record unannotated methods without code changes or redeploys (`capture_lines` JSONB, `enabled`, `expires_at`)
 - `replay_sessions` — Active/historical Web IDE debug sessions (`snapshot_id`, `user_id` → `users`, `sandbox_pod_id` runtime pod/container ID, `status_id` → `type`)
 
 ---

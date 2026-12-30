@@ -97,7 +97,8 @@ log.info("Stored snapshot {}", snapshotId)
       ADD CONSTRAINT crash_issues_project_id_fk
       FOREIGN KEY (project_id) REFERENCES projects(id);
     ```
-  - **Lookup / Status Enums:** Store finite statuses/types (issue status, environment, artifact type, build tool, session status) in `type_group` and `type` tables and reference them via `INT` foreign keys (`status_id`, `environment_id`, etc.) instead of raw strings.
+  - **Lookup / Status Enums:** Store finite statuses/types (issue status, environment, artifact type, build tool, session status, git provider) in `type_group` and `type` tables and reference them via `INT` foreign keys (`status_id`, `environment_id`, etc.) instead of raw strings. Use sequential IDs and register every new group/type in [type-registry.csv](./type-registry.csv) (opens in Excel/Google Sheets with clean Git diffs so multiple developers never collide on IDs).
+  - **Uploaded Object Storage Metadata:** Store S3/MinIO bucket, object key, size, compression, and checksum in `storage_objects` and reference it by `storage_object_id` FK from owning tables (`crash_snapshots`).
   - **SQL Documentation:** Add `COMMENT ON TABLE` and `COMMENT ON COLUMN` statements for every table and column.
 - **Caching / Session State:** Spring Data Redis (`spring-boot-starter-data-redis`)
 - **Object Storage:** AWS SDK v2 (`software.amazon.awssdk:s3-transfer-manager`) compatible with **MinIO** (local/VPC) and **AWS S3** (cloud).
@@ -109,7 +110,7 @@ log.info("Stored snapshot {}", snapshotId)
 - **Unit Test Framework:** **JUnit 5** (`useJUnitPlatform()`) + `kotlin-test-junit` + **AssertJ** (`Assertions.assertThat`)
 - **Mocking Library:** **Mockito** (`@Mock`, `@InjectMocks`, `MockitoAnnotations.openMocks(this)`) + **Mockito Kotlin** (`org.mockito.kotlin:mockito-kotlin`), and **MockK** (`io.mockk`) where static/object mocking is needed
 - **Integration Tests:** `spring-boot-starter-test` with **H2** (`com.h2database:h2`) or Testcontainers PostgreSQL + `flyway-spring-test`
-- **Code Coverage:** **JaCoCo** Maven plugin (`0.8.12`) configured across all modules
+- **Code Coverage:** **JaCoCo** Maven plugin (`0.8.14`) configured across all modules
 - **Static Analysis:** **SonarQube** Maven plugin (`sonar-maven-plugin` `3.9.1.2184`)
 - **Dependency Hygiene:** Exclude `commons-logging` where applicable (e.g., transitive dependencies)
 

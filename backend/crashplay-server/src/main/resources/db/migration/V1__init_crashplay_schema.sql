@@ -106,20 +106,43 @@ COMMENT ON COLUMN crash_issues.occurrence_count IS 'Total number of captured cra
 COMMENT ON COLUMN crash_issues.first_seen_at IS 'Timestamp of the earliest crash recorded for this issue.';
 COMMENT ON COLUMN crash_issues.last_seen_at IS 'Timestamp of the most recent crash recorded for this issue.';
 
-CREATE TABLE crash_snapshots (
+CREATE TABLE storage_objects (
   id              UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-  project_id      UUID NOT NULL,
-  issue_id        UUID NOT NULL,
-  environment_id  INT NOT NULL,
-  service_name    VARCHAR(120) NOT NULL,
-  git_commit_sha  VARCHAR(64) NOT NULL,
-  trace_id        VARCHAR(64),
-  s3_blob_key     TEXT NOT NULL,
-  payload_bytes   INT NOT NULL,
-  replay_ready    BOOLEAN NOT NULL DEFAULT true,
-  tags            JSONB NOT NULL DEFAULT '{}',
-  occurred_at     TIMESTAMP WITH TIME ZONE NOT NULL,
-  created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+  bucket_name     VARCHAR(255) NOT NULL,
+  object_key      TEXT NOT NULL,
+  size_bytes      BIGINT NOT NULL,
+  content_type    VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  compression     VARCHAR(32),
+  checksum_sha256 VARCHAR(64),
+  storage_region  VARCHAR(64),
+  created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uq_storage_objects_bucket_key UNIQUE (bucket_name, object_key)
+);
+
+COMMENT ON TABLE storage_objects IS 'Central registry of files/blobs uploaded to S3 or MinIO (bucket, path, size, checksum) so other tables reference files by primary key instead of repeating storage details.';
+COMMENT ON COLUMN storage_objects.id IS 'Unique UUID primary key referenced by tables that own an uploaded object (e.g., crash_snapshots.storage_object_id).';
+COMMENT ON COLUMN storage_objects.bucket_name IS 'S3 or MinIO bucket name where the object is stored (e.g., crashplay-snapshots).';
+COMMENT ON COLUMN storage_objects.object_key IS 'Full path/key inside the bucket (e.g., checkout-api/2026/12/snap-123.json.zst).';
+COMMENT ON COLUMN storage_objects.size_bytes IS 'Stored object size in bytes (after compression, if applied).';
+COMMENT ON COLUMN storage_objects.content_type IS 'MIME type of the stored object (e.g., application/json, application/zstd).';
+COMMENT ON COLUMN storage_objects.compression IS 'Optional compression algorithm applied to the payload (e.g., zstd, gzip, or null if uncompressed).';
+COMMENT ON COLUMN storage_objects.checksum_sha256 IS 'Optional SHA-256 checksum of the stored bytes for integrity verification.';
+COMMENT ON COLUMN storage_objects.storage_region IS 'Cloud/object-store region where the bucket lives (e.g., ap-south-1, or local for MinIO).';
+COMMENT ON COLUMN storage_objects.created_at IS 'Timestamp when the object record was registered.';
+
+CREATE TABLE crash_snapshots (
+  id                UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  project_id        UUID NOT NULL,
+  issue_id          UUID NOT NULL,
+  environment_id    INT NOT NULL,
+  service_name      VARCHAR(120) NOT NULL,
+  git_commit_sha    VARCHAR(64) NOT NULL,
+  trace_id          VARCHAR(64),
+  storage_object_id UUID NOT NULL,
+  replay_ready      BOOLEAN NOT NULL DEFAULT true,
+  tags              JSONB NOT NULL DEFAULT '{}',
+  occurred_at       TIMESTAMP WITH TIME ZONE NOT NULL,
+  created_at        TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 ALTER TABLE crash_snapshots
@@ -134,10 +157,14 @@ ALTER TABLE crash_snapshots
   ADD CONSTRAINT crash_snapshots_environment_id_fk
   FOREIGN KEY (environment_id) REFERENCES type(id);
 
+ALTER TABLE crash_snapshots
+  ADD CONSTRAINT crash_snapshots_storage_object_id_fk
+  FOREIGN KEY (storage_object_id) REFERENCES storage_objects(id);
+
 CREATE INDEX idx_snapshots_issue_time ON crash_snapshots (issue_id, occurred_at DESC);
 CREATE INDEX idx_snapshots_commit ON crash_snapshots (project_id, git_commit_sha);
 
-COMMENT ON TABLE crash_snapshots IS 'Metadata index for individual exception flight-recording snapshots; heavy serialized state is stored in S3/MinIO.';
+COMMENT ON TABLE crash_snapshots IS 'Metadata index for individual exception flight-recording snapshots; the actual file location/size lives in storage_objects (S3/MinIO).';
 COMMENT ON COLUMN crash_snapshots.id IS 'Unique UUID identifier for a single captured crash occurrence.';
 COMMENT ON COLUMN crash_snapshots.project_id IS 'Foreign key to projects(id) that emitted this snapshot.';
 COMMENT ON COLUMN crash_snapshots.issue_id IS 'Foreign key to crash_issues(id) linking this occurrence to its grouped issue.';
@@ -145,8 +172,7 @@ COMMENT ON COLUMN crash_snapshots.environment_id IS 'Foreign key to type(id) (gr
 COMMENT ON COLUMN crash_snapshots.service_name IS 'Logical service name reported by the CrashPlay Java agent.';
 COMMENT ON COLUMN crash_snapshots.git_commit_sha IS 'Exact Git commit SHA running in production when the crash occurred, used to pin source lines and compiled artifacts.';
 COMMENT ON COLUMN crash_snapshots.trace_id IS 'Distributed trace/correlation ID (e.g., OpenTelemetry/MDC traceId) linking this crash to logs and APM traces.';
-COMMENT ON COLUMN crash_snapshots.s3_blob_key IS 'Object key in S3/MinIO pointing to the Zstd-compressed flight-recording JSON payload.';
-COMMENT ON COLUMN crash_snapshots.payload_bytes IS 'Compressed size in bytes of the stored S3/MinIO snapshot blob.';
+COMMENT ON COLUMN crash_snapshots.storage_object_id IS 'Foreign key to storage_objects(id) pointing to the uploaded Zstd-compressed snapshot file in S3/MinIO.';
 COMMENT ON COLUMN crash_snapshots.replay_ready IS 'True when all inputs and dependency stubs are complete enough for deterministic replay; false if buffer overflowed or lazy proxies/artifacts are missing (still kept as error telemetry).';
 COMMENT ON COLUMN crash_snapshots.tags IS 'Indexed searchable key-value tags extracted from the request (e.g., customerId, tenantId).';
 COMMENT ON COLUMN crash_snapshots.occurred_at IS 'Timestamp when the exception occurred inside the production JVM.';
@@ -199,14 +225,14 @@ ALTER TABLE recording_rules
   ADD CONSTRAINT recording_rules_project_id_fk
   FOREIGN KEY (project_id) REFERENCES projects(id);
 
-COMMENT ON TABLE recording_rules IS 'Dynamic remote recording rules polled by the production agent to enable flight recording or line-level local variable probes on unannotated methods without redeploying.';
+COMMENT ON TABLE recording_rules IS 'Lets you turn CrashPlay recording ON for any method from the dashboard without editing code or redeploying. The agent checks this table every ~30s and starts capturing the listed class/method (and optional line numbers) until disabled or expires_at passes.';
 COMMENT ON COLUMN recording_rules.id IS 'Unique UUID identifier for the remote recording rule.';
 COMMENT ON COLUMN recording_rules.project_id IS 'Foreign key to projects(id) to which this rule applies.';
-COMMENT ON COLUMN recording_rules.class_pattern IS 'Exact class name or wildcard pattern to instrument dynamically (e.g., com.acme.orders.OrderBillingService).';
-COMMENT ON COLUMN recording_rules.method_pattern IS 'Method name or pattern inside the target class to record.';
-COMMENT ON COLUMN recording_rules.capture_lines IS 'JSON array of optional line numbers where deep local-variable checkpoints should be injected via bytecode retransformation.';
-COMMENT ON COLUMN recording_rules.enabled IS 'Whether the agent should currently activate this rule.';
-COMMENT ON COLUMN recording_rules.expires_at IS 'Optional auto-expiration timestamp so temporary production probes automatically turn off.';
+COMMENT ON COLUMN recording_rules.class_pattern IS 'Which class to start recording (e.g., com.acme.orders.PaymentService).';
+COMMENT ON COLUMN recording_rules.method_pattern IS 'Which method inside that class to record (e.g., applyCoupon).';
+COMMENT ON COLUMN recording_rules.capture_lines IS 'Optional extra line numbers (JSON array, e.g., [42, 58]) where variable values should also be captured before a crash.';
+COMMENT ON COLUMN recording_rules.enabled IS 'Turns this rule ON (true) or OFF (false).';
+COMMENT ON COLUMN recording_rules.expires_at IS 'Optional time when CrashPlay automatically stops watching this method (so temporary debugging turns itself off).';
 COMMENT ON COLUMN recording_rules.created_at IS 'Timestamp when the rule was created.';
 
 CREATE TABLE replay_sessions (
@@ -214,7 +240,7 @@ CREATE TABLE replay_sessions (
   snapshot_id     UUID NOT NULL,
   user_id         UUID NOT NULL,
   sandbox_pod_id  VARCHAR(128),
-  status_id       INT NOT NULL DEFAULT 401,
+  status_id       INT NOT NULL DEFAULT 13,
   modified_files  JSONB NOT NULL DEFAULT '{}',
   custom_stubs    JSONB NOT NULL DEFAULT '[]',
   started_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -253,25 +279,25 @@ INSERT INTO type_group (id, name) VALUES
   (5, 'Replay Session Status'),
   (6, 'Git Provider');
 
--- Seed type lookup entries
+-- Seed type lookup entries (sequential IDs; tracked in docs/type-registry.csv)
 INSERT INTO type (id, group_id, name) VALUES
   (1, 1, 'OPEN'),
   (2, 1, 'RESOLVED'),
   (3, 1, 'IGNORED'),
-  (101, 2, 'PRODUCTION'),
-  (102, 2, 'STAGING'),
-  (103, 2, 'UAT'),
-  (104, 2, 'DEV'),
-  (201, 3, 'DOCKER_IMAGE'),
-  (202, 3, 'FAT_JAR'),
-  (203, 3, 'GIT_SOURCE'),
-  (301, 4, 'MAVEN'),
-  (302, 4, 'GRADLE'),
-  (401, 5, 'STARTING'),
-  (402, 5, 'PAUSED'),
-  (403, 5, 'RUNNING'),
-  (404, 5, 'COMPLETED'),
-  (405, 5, 'FAILED'),
-  (501, 6, 'GITHUB'),
-  (502, 6, 'GITLAB'),
-  (503, 6, 'BITBUCKET');
+  (4, 2, 'PRODUCTION'),
+  (5, 2, 'STAGING'),
+  (6, 2, 'UAT'),
+  (7, 2, 'DEV'),
+  (8, 3, 'DOCKER_IMAGE'),
+  (9, 3, 'FAT_JAR'),
+  (10, 3, 'GIT_SOURCE'),
+  (11, 4, 'MAVEN'),
+  (12, 4, 'GRADLE'),
+  (13, 5, 'STARTING'),
+  (14, 5, 'PAUSED'),
+  (15, 5, 'RUNNING'),
+  (16, 5, 'COMPLETED'),
+  (17, 5, 'FAILED'),
+  (18, 6, 'GITHUB'),
+  (19, 6, 'GITLAB'),
+  (20, 6, 'BITBUCKET');

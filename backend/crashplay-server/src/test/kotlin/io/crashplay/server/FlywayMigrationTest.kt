@@ -47,6 +47,7 @@ class FlywayMigrationTest {
       "users",
       "projects",
       "crash_issues",
+      "storage_objects",
       "crash_snapshots",
       "build_artifacts",
       "recording_rules",

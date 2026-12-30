@@ -1,0 +1,21 @@
+group_id,group_name,type_id,type_name,migration,description
+1,Crash Issue Status,1,OPEN,V1__init_crashplay_schema.sql,Newly captured crash issue awaiting triage or fix
+1,Crash Issue Status,2,RESOLVED,V1__init_crashplay_schema.sql,Crash issue verified fixed and closed
+1,Crash Issue Status,3,IGNORED,V1__init_crashplay_schema.sql,Crash issue intentionally muted/ignored
+2,Runtime Environment,4,PRODUCTION,V1__init_crashplay_schema.sql,Live customer production environment
+2,Runtime Environment,5,STAGING,V1__init_crashplay_schema.sql,Pre-production staging environment
+2,Runtime Environment,6,UAT,V1__init_crashplay_schema.sql,User acceptance testing environment
+2,Runtime Environment,7,DEV,V1__init_crashplay_schema.sql,Developer/integration environment
+3,Build Artifact Type,8,DOCKER_IMAGE,V1__init_crashplay_schema.sql,Container image tagged with production git_commit_sha
+3,Build Artifact Type,9,FAT_JAR,V1__init_crashplay_schema.sql,Runnable JAR or classes archive built for git_commit_sha
+3,Build Artifact Type,10,GIT_SOURCE,V1__init_crashplay_schema.sql,Source code archive or commit checkout reference
+4,Build Tool,11,MAVEN,V1__init_crashplay_schema.sql,Apache Maven build system (pom.xml)
+4,Build Tool,12,GRADLE,V1__init_crashplay_schema.sql,Gradle build system (build.gradle / build.gradle.kts)
+5,Replay Session Status,13,STARTING,V1__init_crashplay_schema.sql,Sandbox container is booting and hydrating snapshot
+5,Replay Session Status,14,PAUSED,V1__init_crashplay_schema.sql,Debugger paused at a breakpoint or step
+5,Replay Session Status,15,RUNNING,V1__init_crashplay_schema.sql,Method replay execution is actively running
+5,Replay Session Status,16,COMPLETED,V1__init_crashplay_schema.sql,Replay finished cleanly
+5,Replay Session Status,17,FAILED,V1__init_crashplay_schema.sql,Replay failed due to error or sandbox crash
+6,Git Provider,18,GITHUB,V1__init_crashplay_schema.sql,GitHub repository integration
+6,Git Provider,19,GITLAB,V1__init_crashplay_schema.sql,GitLab repository integration
+6,Git Provider,20,BITBUCKET,V1__init_crashplay_schema.sql,Bitbucket repository integration
