@@ -129,3 +129,9 @@ log.info("Stored snapshot {}", snapshotId)
 5. **Frontend Alignment (`frontend/`):**
    - **Next.js (App Router) + React + TypeScript (`strict: true`)**
    - Same **2-space indentation**, `lf`, UTF-8, no unused imports, ESLint + Prettier aligned with `.editorconfig`.
+6. **Models Subpackage (One Model Per File):**
+   - Inside every module or feature package, place data classes, DTOs, and sealed event/response types inside a dedicated `models/` subpackage with **one model per file** (e.g., `buffer/models/FlightEvent.kt`, `buffer/models/MethodEnterEvent.kt`, `buffer/models/DependencyCallEvent.kt`).
+   - Do **not** bundle multiple unrelated data classes/models into a single `*Models.kt` or `*Events.kt` file.
+7. **Sequential Reviewable PRs & Reading Guide:**
+   - Structure each PR's commits in a clear, logical, compile-safe order so reviewers can walk commit-by-commit (e.g., **1. Dependencies/Config → 2. Models/DTOs → 3. Support/Logger → 4. Core Engine → 5. Entry Point / Context → 6. Bridges → 7. Tests**).
+   - Every PR description **must** include a numbered **"How to Review This PR (Step-by-Step)"** reading guide ordered top-down by execution flow (like reviewing an API: Controller → ControllerService → ParserService → Tests).
