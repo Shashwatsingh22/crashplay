@@ -2,7 +2,6 @@ package io.crashplay.agent
 
 import io.crashplay.agent.hook.RecordingHook
 import io.crashplay.agent.hook.RecordingHookRegistry
-import java.util.concurrent.atomic.AtomicInteger
 import io.crashplay.annotations.CrashPlay
 import net.bytebuddy.agent.ByteBuddyAgent
 import net.bytebuddy.agent.builder.AgentBuilder
@@ -13,6 +12,8 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Integration-style unit tests attaching [CrashPlayAgent] via [ByteBuddyAgent] to verify
@@ -34,7 +35,8 @@ class CrashPlayAgentTest {
     fun installAgent() {
       transformer = CrashPlayAgent.install(
         instrumentation = instrumentation,
-        repositoryTypeName = FakeRepositoryMarker::class.java.name
+        repositoryTypeName = FakeRepositoryMarker::class.java.name,
+        myBatisMapperProxyTypeName = FakeMyBatisMapperProxy::class.java.name
       )
     }
 
@@ -136,6 +138,31 @@ class CrashPlayAgentTest {
   }
 
   /**
+   * Verifies MyBatis `MapperProxy.invoke` calls are skipped when inactive, ignore `Object` methods,
+   * and report the real mapper interface name, method name, args, and return value when active.
+   */
+  @Test
+  fun `mybatis mapper advice captures mapper queries only while recording is active`() {
+    val proxy = FakeMyBatisMapperProxy()
+    val queryMethod = SampleOrderMapper::class.java.getMethod("findActiveDiscounts", Int::class.java)
+    val toStringMethod = Any::class.java.getMethod("toString")
+
+    val inactiveHook = CapturingHook(active = false)
+    RecordingHookRegistry.register(inactiveHook)
+    assertThat(proxy.invoke(proxy, queryMethod, arrayOf(42))).isEqualTo(listOf("MYBATIS_SAVE10"))
+    assertThat(inactiveHook.events).isEmpty()
+
+    val activeHook = CapturingHook(active = true)
+    RecordingHookRegistry.register(activeHook)
+    assertThat(proxy.invoke(proxy, toStringMethod, null)).isEqualTo("FakeMyBatisMapperProxy")
+    assertThat(proxy.invoke(proxy, queryMethod, arrayOf(42))).isEqualTo(listOf("MYBATIS_SAVE10"))
+    assertThat(activeHook.events).containsExactly(
+      "dep:findActiveDiscounts:args=[42]:return=[MYBATIS_SAVE10]:thrown=none"
+    )
+    assertThat(activeHook.lastDependencyBeanClass).isEqualTo(SampleOrderMapper::class.java.name)
+  }
+
+  /**
    * Verifies advice exceptions are caught fail-open so host application methods never break.
    */
   @Test
@@ -173,6 +200,7 @@ class CrashPlayAgentTest {
    */
   private class CapturingHook(private val active: Boolean) : RecordingHook {
     val events = mutableListOf<String>()
+    var lastDependencyBeanClass: String? = null
 
     /**
      * Returns whether dependency call capture is enabled for this test hook.
@@ -241,6 +269,7 @@ class CrashPlayAgentTest {
       durationMicros: Long
     ) {
       val thrownLabel = if (thrown != null) "${thrown::class.java.simpleName}:${thrown.message}" else "none"
+      lastDependencyBeanClass = beanClass
       events.add("dep:$methodName:args=${args.contentToString()}:return=$returnValue:thrown=$thrownLabel")
     }
   }
@@ -266,6 +295,43 @@ open class SampleDiscountRepository : FakeRepositoryMarker {
    * @return discount code list
    */
   open fun findActiveDiscounts(orderId: Int): List<String> = listOf("SAVE10")
+}
+
+/**
+ * Sample MyBatis `@Mapper` interface used to verify [io.crashplay.agent.advice.MyBatisMapperAdvice].
+ *
+ * @author Shashwat Singh
+ */
+interface SampleOrderMapper {
+  /**
+   * Looks up active discounts for an order.
+   *
+   * @param orderId order identifier
+   * @return matching discount codes
+   */
+  fun findActiveDiscounts(orderId: Int): List<String>
+}
+
+/**
+ * Stands in for `org.apache.ibatis.binding.MapperProxy` with the exact `invoke` signature.
+ *
+ * @author Shashwat Singh
+ */
+open class FakeMyBatisMapperProxy {
+  /**
+   * Simulates MyBatis's `MapperProxy.invoke(proxy, method, args)` dispatcher.
+   *
+   * @param proxy dynamic proxy instance
+   * @param method target mapper interface method
+   * @param args invocation arguments (nullable for 0-arg methods)
+   * @return simulated query result
+   */
+  open fun invoke(proxy: Any, method: Method, args: Array<Any?>?): Any? {
+    if (method.declaringClass == Any::class.java) {
+      return "FakeMyBatisMapperProxy"
+    }
+    return listOf("MYBATIS_SAVE10")
+  }
 }
 
 /**

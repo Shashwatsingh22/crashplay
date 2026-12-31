@@ -2,6 +2,7 @@ package io.crashplay.agent
 
 import io.crashplay.agent.advice.CrashPlayMethodAdvice
 import io.crashplay.agent.advice.DependencyCallAdvice
+import io.crashplay.agent.advice.MyBatisMapperAdvice
 import io.crashplay.annotations.CrashPlay
 import org.slf4j.LoggerFactory
 import net.bytebuddy.agent.builder.AgentBuilder
@@ -34,10 +35,11 @@ import java.lang.instrument.Instrumentation
  * JVM Java Agent entry point for CrashPlay (`-javaagent:crashplay-agent.jar`).
  *
  * When a client starts their app with `-javaagent:crashplay-agent.jar`, the JVM calls
- * [premain] before `main()`. [install] then registers 3 bytecode rules with ByteBuddy:
+ * [premain] before `main()`. [install] then registers 4 bytecode rules with ByteBuddy:
  * 1. Classes annotated with `@CrashPlay` -> watch all concrete methods (including private `this.` calls).
  * 2. Methods annotated with `@CrashPlay` -> watch only those annotated methods.
  * 3. Spring Data `Repository` classes -> watch DB calls while a recording is active.
+ * 4. MyBatis `MapperProxy.invoke(...)` -> watch `@Mapper` and `@MapperScan` queries while a recording is active.
  *
  * @author Shashwat Singh
  */
@@ -47,6 +49,9 @@ object CrashPlayAgent {
 
   /** Supertype name matched as plain text so we need zero Spring Data compile dependency. */
   internal const val SPRING_DATA_REPOSITORY_CLASS: String = "org.springframework.data.repository.Repository"
+
+  /** MyBatis runtime proxy class matched as plain text so we need zero MyBatis compile dependency. */
+  internal const val MYBATIS_MAPPER_PROXY_CLASS: String = "org.apache.ibatis.binding.MapperProxy"
 
   /** Standard SLF4J logger using the `methodName - message` format. */
   private val log = LoggerFactory.getLogger(this::class.java)
@@ -83,24 +88,27 @@ object CrashPlayAgent {
   }
 
   /**
-   * Attaches CrashPlay's 3 ByteBuddy bytecode rules to the JVM [instrumentation] handle.
+   * Attaches CrashPlay's 4 ByteBuddy bytecode rules to the JVM [instrumentation] handle.
    *
    * @param instrumentation JVM handle used to attach class transformers
-   * @param repositoryTypeName fully qualified repository interface name to watch for DB calls
+   * @param repositoryTypeName fully qualified Spring Data repository interface name to watch
+   * @param myBatisMapperProxyTypeName fully qualified MyBatis mapper proxy class name to watch
    * @return resettable transformer handle so tests can cleanly remove the rules afterwards
    */
   @JvmStatic
   fun install(
     instrumentation: Instrumentation,
-    repositoryTypeName: String = SPRING_DATA_REPOSITORY_CLASS
+    repositoryTypeName: String = SPRING_DATA_REPOSITORY_CLASS,
+    myBatisMapperProxyTypeName: String = MYBATIS_MAPPER_PROXY_CLASS
   ): ResettableClassFileTransformer {
     // Step 1: Decide which methods inside a matched class are real app methods we want to watch.
     val methodsToWatch = buildEligibleMethodMatcher()
 
-    // Step 2: Define the 3 types of classes CrashPlay cares about.
+    // Step 2: Define the types of classes CrashPlay cares about.
     val wholeClassAnnotated = matchClassesWithCrashPlayAnnotation()
     val singleMethodAnnotated = matchClassesWithAnnotatedMethods(wholeClassAnnotated)
     val repositoryClasses = matchRepositoryClasses(repositoryTypeName)
+    val myBatisProxyClass = matchMyBatisProxyClass(myBatisMapperProxyTypeName)
 
     // Step 3: Create the ByteBuddy rewriter and tell it which packages to skip.
     // - disableClassFormatChanges(): required by JVM when updating already-loaded classes.
@@ -117,13 +125,20 @@ object CrashPlayAgent {
     // Step 5: Rule 2 — @CrashPlay on a METHOD watches only that annotated method.
     agentBuilder = watchOnlyAnnotatedMethods(agentBuilder, singleMethodAnnotated, methodsToWatch)
 
-    // Step 6: Rule 3 — Repository classes report DB calls whenever a recording is active.
+    // Step 6: Rule 3 — Spring Data Repository classes report DB calls whenever a recording is active.
     agentBuilder = watchRepositoryCalls(agentBuilder, repositoryClasses, methodsToWatch)
 
-    // Step 7: Activate all 3 rules inside the JVM.
+    // Step 7: Rule 4 — MyBatis MapperProxy.invoke reports @Mapper / @MapperScan queries when active.
+    agentBuilder = watchMyBatisMapperCalls(agentBuilder, myBatisProxyClass)
+
+    // Step 8: Activate all 4 rules inside the JVM.
     val transformer = agentBuilder.installOn(instrumentation)
 
-    log.info("install - CrashPlay bytecode transformers installed for @CrashPlay and {}", repositoryTypeName)
+    log.info(
+      "install - CrashPlay bytecode transformers installed for @CrashPlay, {}, and {}",
+      repositoryTypeName,
+      myBatisMapperProxyTypeName
+    )
     return transformer
   }
 
@@ -217,6 +232,37 @@ object CrashPlayAgent {
     methodsToWatch: ElementMatcher.Junction<MethodDescription>
   ): AgentBuilder {
     val advice = Advice.to(DependencyCallAdvice::class.java).on(methodsToWatch)
+    return agentBuilder
+      .type(classMatcher)
+      .transform { builder, _, _, _, _ -> builder.visit(advice) }
+  }
+
+  /**
+   * Matches MyBatis's runtime `MapperProxy` class by name.
+   *
+   * @param myBatisMapperProxyTypeName fully qualified MyBatis mapper proxy class name
+   * @return class matcher for MyBatis `MapperProxy`
+   */
+  private fun matchMyBatisProxyClass(myBatisMapperProxyTypeName: String): ElementMatcher<TypeDescription> {
+    return named(myBatisMapperProxyTypeName)
+  }
+
+  /**
+   * Rule 4: injects [MyBatisMapperAdvice] into `MapperProxy.invoke(proxy, method, args)`.
+   *
+   * @param agentBuilder current ByteBuddy builder
+   * @param classMatcher matcher for the MyBatis `MapperProxy` class
+   * @return updated ByteBuddy builder
+   */
+  private fun watchMyBatisMapperCalls(
+    agentBuilder: AgentBuilder,
+    classMatcher: ElementMatcher<TypeDescription>
+  ): AgentBuilder {
+    val invokeMethodMatcher = isMethod<MethodDescription>()
+      .and(named("invoke"))
+      .and(not(isAbstract()))
+      .and(not(isSynthetic()))
+    val advice = Advice.to(MyBatisMapperAdvice::class.java).on(invokeMethodMatcher)
     return agentBuilder
       .type(classMatcher)
       .transform { builder, _, _, _, _ -> builder.visit(advice) }
