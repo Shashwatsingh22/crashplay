@@ -79,7 +79,7 @@ log.error("startReplaySession - Failed to attach JDWP bridge for sessionId={}", 
 log.info("Stored snapshot {}", snapshotId)
 ```
 
-- **Agent Note:** Inside `crashplay-agent.jar`, use a shaded/lightweight internal logger (to avoid colliding with the customer app's SLF4J/Logback bindings), still following the exact `methodName - message` format.
+- **All Modules Including Agent:** Always use SLF4J `LoggerFactory` everywhere—including inside `crashplay-agent`. Do **not** create a custom logger class (such as `AgentLogger`). Every log statement must still follow the exact `methodName - message` format.
 
 ---
 
@@ -135,3 +135,9 @@ log.info("Stored snapshot {}", snapshotId)
 7. **Sequential Reviewable PRs & Reading Guide:**
    - Structure each PR's commits in a clear, logical, compile-safe order so reviewers can walk commit-by-commit (e.g., **1. Dependencies/Config → 2. Models/DTOs → 3. Support/Logger → 4. Core Engine → 5. Entry Point / Context → 6. Bridges → 7. Tests**).
    - Every PR description **must** include a numbered **"How to Review This PR (Step-by-Step)"** reading guide ordered top-down by execution flow (like reviewing an API: Controller → ControllerService → ParserService → Tests).
+8. **Beginner-Friendly, Easy-to-Read Code (Mandatory):**
+   - Write code that **any beginner-level developer** can understand on the first read without needing deep Java/library expertise.
+   - Use plain-English variable and method names (e.g., `methodsToWatch`, `wholeClassAnnotated`, `repositoryClasses`).
+   - Avoid long chained builder walls or deeply nested generic lambdas—break them into short, step-by-step statements with brief comments explaining *why*.
+   - Prefer simple `for` loops and small, single-purpose helper methods over clever one-liners.
+   - Keep the entry-point/invocation flow explicit and easy to trace top-to-bottom.
