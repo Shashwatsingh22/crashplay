@@ -11,16 +11,33 @@ import net.bytebuddy.description.method.MethodDescription
 import net.bytebuddy.description.type.TypeDescription
 import net.bytebuddy.dynamic.DynamicType
 import net.bytebuddy.matcher.ElementMatcher
-import net.bytebuddy.matcher.ElementMatchers
+import net.bytebuddy.matcher.ElementMatchers.declaresMethod
+import net.bytebuddy.matcher.ElementMatchers.hasSuperType
+import net.bytebuddy.matcher.ElementMatchers.isAbstract
+import net.bytebuddy.matcher.ElementMatchers.isAnnotatedWith
+import net.bytebuddy.matcher.ElementMatchers.isConstructor
+import net.bytebuddy.matcher.ElementMatchers.isEquals
+import net.bytebuddy.matcher.ElementMatchers.isHashCode
+import net.bytebuddy.matcher.ElementMatchers.isInterface
+import net.bytebuddy.matcher.ElementMatchers.isMethod
+import net.bytebuddy.matcher.ElementMatchers.isSynthetic
+import net.bytebuddy.matcher.ElementMatchers.isToString
+import net.bytebuddy.matcher.ElementMatchers.isTypeInitializer
+import net.bytebuddy.matcher.ElementMatchers.nameContains
+import net.bytebuddy.matcher.ElementMatchers.nameStartsWith
+import net.bytebuddy.matcher.ElementMatchers.named
+import net.bytebuddy.matcher.ElementMatchers.not
 import net.bytebuddy.utility.JavaModule
 import java.lang.instrument.Instrumentation
 
 /**
  * JVM Java Agent entry point for CrashPlay (`-javaagent:crashplay-agent.jar`).
  *
- * Installs ByteBuddy bytecode transformers that invoke [CrashPlayMethodAdvice] around
- * `@CrashPlay`-annotated classes/methods (including private and `this.` self-invocations)
- * and [DependencyCallAdvice] around Spring Data `Repository` subtypes.
+ * When a client starts their app with `-javaagent:crashplay-agent.jar`, the JVM calls
+ * [premain] before `main()`. [install] then registers 3 bytecode rules with ByteBuddy:
+ * 1. Classes annotated with `@CrashPlay` -> watch all concrete methods (including private `this.` calls).
+ * 2. Methods annotated with `@CrashPlay` -> watch only those annotated methods.
+ * 3. Spring Data `Repository` classes -> watch DB calls while a recording is active.
  *
  * @author Shashwat Singh
  */
@@ -28,14 +45,29 @@ object CrashPlayAgent {
   /** Default per-request buffer memory cap matching `@CrashPlay.maxBufferBytes` (1 MiB). */
   const val DEFAULT_MAX_BUFFER_BYTES: Int = 1_048_576
 
-  /** Supertype name matched via ByteBuddy without adding a Spring Data compile dependency. */
+  /** Supertype name matched as plain text so we need zero Spring Data compile dependency. */
   internal const val SPRING_DATA_REPOSITORY_CLASS: String = "org.springframework.data.repository.Repository"
 
+  /** Packages that CrashPlay must never rewrite (JDK internals, ByteBuddy, Kotlin runtime, agent itself). */
+  private val IGNORED_PACKAGE_PREFIXES = listOf(
+    "java.",
+    "javax.",
+    "jdk.",
+    "sun.",
+    "com.sun.",
+    "net.bytebuddy.",
+    "kotlin.",
+    "io.crashplay.agent.advice.",
+    "io.crashplay.agent.hook.",
+    "io.crashplay.agent.log.",
+    "io.crashplay.agent.shaded."
+  )
+
   /**
-   * Standard JVM `-javaagent` entry point called before the host application's `main`.
+   * Standard JVM `-javaagent` entry point called automatically before the app's `main()`.
    *
-   * @param agentArgs optional comma-separated agent configuration arguments
-   * @param instrumentation JVM instrumentation handle provided at startup
+   * @param agentArgs optional configuration string passed after `=` in `-javaagent:jar=args`
+   * @param instrumentation JVM handle that lets us rewrite classes as they load
    */
   @JvmStatic
   fun premain(agentArgs: String?, instrumentation: Instrumentation) {
@@ -48,101 +80,201 @@ object CrashPlayAgent {
   }
 
   /**
-   * Installs CrashPlay ByteBuddy transformers onto [instrumentation].
+   * Attaches CrashPlay's 3 ByteBuddy bytecode rules to the JVM [instrumentation] handle.
    *
-   * @param instrumentation JVM instrumentation handle to attach transformers to
-   * @param repositoryTypeName fully qualified repository supertype name to intercept
-   * @return resettable transformer handle (useful for cleanup in tests)
+   * @param instrumentation JVM handle used to attach class transformers
+   * @param repositoryTypeName fully qualified repository interface name to watch for DB calls
+   * @return resettable transformer handle so tests can cleanly remove the rules afterwards
    */
   @JvmStatic
   fun install(
     instrumentation: Instrumentation,
     repositoryTypeName: String = SPRING_DATA_REPOSITORY_CLASS
   ): ResettableClassFileTransformer {
-    val eligibleMethodMatcher = buildEligibleMethodMatcher()
-    val classAnnotatedMatcher = ElementMatchers.isAnnotatedWith<TypeDescription>(CrashPlay::class.java)
-    val methodOnlyAnnotatedMatcher = ElementMatchers.not(classAnnotatedMatcher)
-      .and(ElementMatchers.declaresMethod(ElementMatchers.isAnnotatedWith(CrashPlay::class.java)))
-    val repositoryMatcher = ElementMatchers.hasSuperType<TypeDescription>(ElementMatchers.named(repositoryTypeName))
-      .and(ElementMatchers.not(ElementMatchers.isInterface()))
+    // Step 1: Decide which methods inside a matched class are real app methods we want to watch.
+    val methodsToWatch = buildEligibleMethodMatcher()
 
-    val transformer = AgentBuilder.Default()
+    // Step 2: Define the 3 types of classes CrashPlay cares about.
+    val wholeClassAnnotated = matchClassesWithCrashPlayAnnotation()
+    val singleMethodAnnotated = matchClassesWithAnnotatedMethods(wholeClassAnnotated)
+    val repositoryClasses = matchRepositoryClasses(repositoryTypeName)
+
+    // Step 3: Create the ByteBuddy rewriter and tell it which packages to skip.
+    // - disableClassFormatChanges(): required by JVM when updating already-loaded classes.
+    // - RETRANSFORMATION: lets us update classes that were already loaded in memory.
+    var agentBuilder: AgentBuilder = AgentBuilder.Default()
       .disableClassFormatChanges()
       .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
       .with(buildAgentListener())
       .ignore(buildIgnoreMatcher())
-      .type(classAnnotatedMatcher)
-      .transform { builder, _, _, _, _ ->
-        builder.visit(Advice.to(CrashPlayMethodAdvice::class.java).on(eligibleMethodMatcher))
-      }
-      .type(methodOnlyAnnotatedMatcher)
-      .transform { builder, _, _, _, _ ->
-        builder.visit(
-          Advice.to(CrashPlayMethodAdvice::class.java)
-            .on(eligibleMethodMatcher.and(ElementMatchers.isAnnotatedWith(CrashPlay::class.java)))
-        )
-      }
-      .type(repositoryMatcher)
-      .transform { builder, _, _, _, _ ->
-        builder.visit(Advice.to(DependencyCallAdvice::class.java).on(eligibleMethodMatcher))
-      }
-      .installOn(instrumentation)
+
+    // Step 4: Rule 1 — @CrashPlay on a CLASS watches all its concrete methods (including private `this.` calls).
+    agentBuilder = watchAllMethodsInAnnotatedClass(agentBuilder, wholeClassAnnotated, methodsToWatch)
+
+    // Step 5: Rule 2 — @CrashPlay on a METHOD watches only that annotated method.
+    agentBuilder = watchOnlyAnnotatedMethods(agentBuilder, singleMethodAnnotated, methodsToWatch)
+
+    // Step 6: Rule 3 — Repository classes report DB calls whenever a recording is active.
+    agentBuilder = watchRepositoryCalls(agentBuilder, repositoryClasses, methodsToWatch)
+
+    // Step 7: Activate all 3 rules inside the JVM.
+    val transformer = agentBuilder.installOn(instrumentation)
 
     AgentLogger.info("install", "CrashPlay bytecode transformers installed for @CrashPlay and $repositoryTypeName")
     return transformer
   }
 
   /**
-   * Builds the ignore matcher excluding JDK, ByteBuddy, Kotlin runtime, and agent internals.
+   * Matches classes that have `@CrashPlay` placed directly on the class declaration.
    *
-   * @return element matcher for types that must never be instrumented
+   * @return class matcher for class-level `@CrashPlay`
+   */
+  private fun matchClassesWithCrashPlayAnnotation(): ElementMatcher<TypeDescription> {
+    return isAnnotatedWith(CrashPlay::class.java)
+  }
+
+  /**
+   * Matches classes that do NOT have `@CrashPlay` on the class itself,
+   * but have `@CrashPlay` on at least one of their methods.
+   *
+   * Skipping class-level matches avoids wrapping the same method twice.
+   *
+   * @param wholeClassAnnotated matcher for classes already handled by Rule 1
+   * @return class matcher for method-level `@CrashPlay`
+   */
+  private fun matchClassesWithAnnotatedMethods(
+    wholeClassAnnotated: ElementMatcher<TypeDescription>
+  ): ElementMatcher<TypeDescription> {
+    val hasAnnotatedMethod = declaresMethod<TypeDescription>(isAnnotatedWith(CrashPlay::class.java))
+    return not(wholeClassAnnotated).and(hasAnnotatedMethod)
+  }
+
+  /**
+   * Matches concrete classes implementing [repositoryTypeName] (ignoring the interface itself).
+   *
+   * @param repositoryTypeName fully qualified repository supertype name
+   * @return class matcher for repository implementations
+   */
+  private fun matchRepositoryClasses(repositoryTypeName: String): ElementMatcher<TypeDescription> {
+    val implementsRepository = hasSuperType<TypeDescription>(named(repositoryTypeName))
+    val isConcreteClass = not(isInterface<TypeDescription>())
+    return implementsRepository.and(isConcreteClass)
+  }
+
+  /**
+   * Rule 1: injects [CrashPlayMethodAdvice] into every eligible method of a `@CrashPlay` class.
+   *
+   * @param agentBuilder current ByteBuddy builder
+   * @param classMatcher matcher for classes annotated with `@CrashPlay`
+   * @param methodsToWatch matcher for eligible concrete methods
+   * @return updated ByteBuddy builder
+   */
+  private fun watchAllMethodsInAnnotatedClass(
+    agentBuilder: AgentBuilder,
+    classMatcher: ElementMatcher<TypeDescription>,
+    methodsToWatch: ElementMatcher.Junction<MethodDescription>
+  ): AgentBuilder {
+    val advice = Advice.to(CrashPlayMethodAdvice::class.java).on(methodsToWatch)
+    return agentBuilder
+      .type(classMatcher)
+      .transform { builder, _, _, _, _ -> builder.visit(advice) }
+  }
+
+  /**
+   * Rule 2: injects [CrashPlayMethodAdvice] only into methods annotated with `@CrashPlay`.
+   *
+   * @param agentBuilder current ByteBuddy builder
+   * @param classMatcher matcher for classes declaring `@CrashPlay` methods
+   * @param methodsToWatch matcher for eligible concrete methods
+   * @return updated ByteBuddy builder
+   */
+  private fun watchOnlyAnnotatedMethods(
+    agentBuilder: AgentBuilder,
+    classMatcher: ElementMatcher<TypeDescription>,
+    methodsToWatch: ElementMatcher.Junction<MethodDescription>
+  ): AgentBuilder {
+    val annotatedMethodsOnly = methodsToWatch.and(isAnnotatedWith(CrashPlay::class.java))
+    val advice = Advice.to(CrashPlayMethodAdvice::class.java).on(annotatedMethodsOnly)
+    return agentBuilder
+      .type(classMatcher)
+      .transform { builder, _, _, _, _ -> builder.visit(advice) }
+  }
+
+  /**
+   * Rule 3: injects [DependencyCallAdvice] into concrete methods of repository classes.
+   *
+   * @param agentBuilder current ByteBuddy builder
+   * @param classMatcher matcher for repository implementations
+   * @param methodsToWatch matcher for eligible concrete methods
+   * @return updated ByteBuddy builder
+   */
+  private fun watchRepositoryCalls(
+    agentBuilder: AgentBuilder,
+    classMatcher: ElementMatcher<TypeDescription>,
+    methodsToWatch: ElementMatcher.Junction<MethodDescription>
+  ): AgentBuilder {
+    val advice = Advice.to(DependencyCallAdvice::class.java).on(methodsToWatch)
+    return agentBuilder
+      .type(classMatcher)
+      .transform { builder, _, _, _, _ -> builder.visit(advice) }
+  }
+
+  /**
+   * Builds the skip list so JDK, ByteBuddy, Kotlin runtime, and agent classes are never rewritten.
+   *
+   * @return matcher selecting types that should be ignored
    */
   private fun buildIgnoreMatcher(): ElementMatcher.Junction<TypeDescription> {
-    return ElementMatchers.nameStartsWith<TypeDescription>("java.")
-      .or(ElementMatchers.nameStartsWith("javax."))
-      .or(ElementMatchers.nameStartsWith("jdk."))
-      .or(ElementMatchers.nameStartsWith("sun."))
-      .or(ElementMatchers.nameStartsWith("com.sun."))
-      .or(ElementMatchers.nameStartsWith("net.bytebuddy."))
-      .or(ElementMatchers.nameStartsWith("kotlin."))
-      .or(ElementMatchers.nameStartsWith("io.crashplay.agent.advice."))
-      .or(ElementMatchers.nameStartsWith("io.crashplay.agent.hook."))
-      .or(ElementMatchers.nameStartsWith("io.crashplay.agent.log."))
-      .or(ElementMatchers.nameStartsWith("io.crashplay.agent.shaded."))
-      .or(ElementMatchers.named("io.crashplay.agent.CrashPlayAgent"))
+    var ignoreMatcher: ElementMatcher.Junction<TypeDescription> = named(CrashPlayAgent::class.java.name)
+    for (prefix in IGNORED_PACKAGE_PREFIXES) {
+      ignoreMatcher = ignoreMatcher.or(nameStartsWith(prefix))
+    }
+    return ignoreMatcher
   }
 
   /**
-   * Builds the method matcher excluding constructors, abstract/synthetic methods, and `Object` methods.
+   * Selects real application methods (including private `this.` calls) and skips:
+   * - constructors and static `init` blocks
+   * - abstract methods with no body
+   * - Kotlin compiler-generated helpers (default-argument `$default` bridges via `isSynthetic`,
+   *   and lambda helpers containing `$lambda$` which `isSynthetic` does not always catch)
+   * - `equals`, `hashCode`, and `toString`
    *
-   * @return element matcher selecting concrete application methods (including private `this.` calls)
+   * @return matcher selecting concrete application methods safe to instrument
    */
   private fun buildEligibleMethodMatcher(): ElementMatcher.Junction<MethodDescription> {
-    return ElementMatchers.isMethod<MethodDescription>()
-      .and(ElementMatchers.not(ElementMatchers.isAbstract()))
-      .and(ElementMatchers.not(ElementMatchers.isSynthetic()))
-      .and(ElementMatchers.not(ElementMatchers.isConstructor()))
-      .and(ElementMatchers.not(ElementMatchers.isTypeInitializer()))
-      .and(ElementMatchers.not(ElementMatchers.isEquals()))
-      .and(ElementMatchers.not(ElementMatchers.isHashCode()))
-      .and(ElementMatchers.not(ElementMatchers.isToString()))
+    val isRealMethod = isMethod<MethodDescription>()
+    val isNotAbstract = not(isAbstract<MethodDescription>())
+    val isNotConstructor = not(isConstructor<MethodDescription>())
+    val isNotStaticInit = not(isTypeInitializer<MethodDescription>())
+    val isNotCompilerHelper = not(isSynthetic<MethodDescription>()).and(not(nameContains("\$lambda\$")))
+    val isNotObjectUtility = not(isEquals<MethodDescription>())
+      .and(not(isHashCode()))
+      .and(not(isToString()))
+
+    return isRealMethod
+      .and(isNotAbstract)
+      .and(isNotConstructor)
+      .and(isNotStaticInit)
+      .and(isNotCompilerHelper)
+      .and(isNotObjectUtility)
   }
 
   /**
-   * Creates a fail-open ByteBuddy listener that rate-limit logs transformation errors.
+   * Creates a fail-open ByteBuddy listener that logs transform errors without stopping app startup.
    *
    * @return configured [AgentBuilder.Listener]
    */
   private fun buildAgentListener(): AgentBuilder.Listener {
     return object : AgentBuilder.Listener.Adapter() {
       /**
-       * Logs bytecode transformation errors without aborting class loading.
+       * Logs bytecode transformation failures as rate-limited warnings instead of crashing startup.
        *
-       * @param typeName name of the type being transformed
-       * @param classLoader class loader loading the type
-       * @param module Java module of the type
-       * @param loaded whether the type was already loaded in the JVM
-       * @param throwable transformation error encountered
+       * @param typeName name of the class that failed transformation
+       * @param classLoader class loader loading the class
+       * @param module Java module of the class
+       * @param loaded whether the class was already loaded in the JVM
+       * @param throwable error thrown during transformation
        */
       override fun onError(
         typeName: String,
@@ -155,12 +287,12 @@ object CrashPlayAgent {
       }
 
       /**
-       * Logs debug confirmation when a type is successfully instrumented by CrashPlay.
+       * Logs debug confirmation when CrashPlay instruments a class.
        *
-       * @param typeDescription transformed type metadata
-       * @param classLoader class loader loading the type
-       * @param module Java module of the type
-       * @param loaded whether the type was already loaded
+       * @param typeDescription transformed class metadata
+       * @param classLoader class loader loading the class
+       * @param module Java module of the class
+       * @param loaded whether the class was already loaded
        * @param dynamicType generated dynamic type metadata
        */
       override fun onTransformation(
@@ -171,23 +303,6 @@ object CrashPlayAgent {
         dynamicType: DynamicType
       ) {
         AgentLogger.debug("onTransformation", "Instrumented ${typeDescription.name} (loaded=$loaded)")
-      }
-
-      /**
-       * No-op completion hook.
-       *
-       * @param typeName completed type name
-       * @param classLoader class loader loading the type
-       * @param module Java module of the type
-       * @param loaded whether the type was already loaded
-       */
-      override fun onComplete(
-        typeName: String,
-        classLoader: ClassLoader?,
-        module: JavaModule?,
-        loaded: Boolean
-      ) {
-        // Intentional no-op to keep hot class-loading paths allocation-free.
       }
     }
   }
