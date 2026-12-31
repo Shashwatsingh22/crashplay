@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Integration-style unit tests attaching [CrashPlayAgent] via [ByteBuddyAgent] to verify
  * real bytecode interception of `@CrashPlay` methods, private `this.` calls, exceptions,
- * repository dependency calls, and fail-open behavior.
+ * MyBatis `MapperProxy.invoke` calls, and fail-open behavior.
  *
  * @author Shashwat Singh
  */
@@ -35,7 +35,6 @@ class CrashPlayAgentTest {
     fun installAgent() {
       transformer = CrashPlayAgent.install(
         instrumentation = instrumentation,
-        repositoryTypeName = FakeRepositoryMarker::class.java.name,
         myBatisMapperProxyTypeName = FakeMyBatisMapperProxy::class.java.name
       )
     }
@@ -118,26 +117,6 @@ class CrashPlayAgentTest {
   }
 
   /**
-   * Verifies repository calls are skipped when inactive and captured when recording is active.
-   */
-  @Test
-  fun `dependency advice captures repository calls only while recording is active`() {
-    val repo = SampleDiscountRepository()
-
-    val inactiveHook = CapturingHook(active = false)
-    RecordingHookRegistry.register(inactiveHook)
-    assertThat(repo.findActiveDiscounts(42)).containsExactly("SAVE10")
-    assertThat(inactiveHook.events).isEmpty()
-
-    val activeHook = CapturingHook(active = true)
-    RecordingHookRegistry.register(activeHook)
-    assertThat(repo.findActiveDiscounts(42)).containsExactly("SAVE10")
-    assertThat(activeHook.events).containsExactly(
-      "dep:findActiveDiscounts:args=[42]:return=[SAVE10]:thrown=none"
-    )
-  }
-
-  /**
    * Verifies MyBatis `MapperProxy.invoke` calls are skipped when inactive, ignore `Object` methods,
    * and report the real mapper interface name, method name, args, and return value when active.
    */
@@ -185,10 +164,11 @@ class CrashPlayAgentTest {
     })
 
     val service = MethodAnnotatedSampleService()
-    val repo = SampleDiscountRepository()
+    val proxy = FakeMyBatisMapperProxy()
+    val queryMethod = SampleOrderMapper::class.java.getMethod("findActiveDiscounts", Int::class.java)
 
     assertThat(service.computeInvoice(orderId = 7)).isEqualTo("INV-7")
-    assertThat(repo.findActiveDiscounts(7)).containsExactly("SAVE10")
+    assertThat(proxy.invoke(proxy, queryMethod, arrayOf(7))).isEqualTo(listOf("MYBATIS_SAVE10"))
     assertThat(calls.get()).isEqualTo(3)
   }
 
@@ -273,28 +253,6 @@ class CrashPlayAgentTest {
       events.add("dep:$methodName:args=${args.contentToString()}:return=$returnValue:thrown=$thrownLabel")
     }
   }
-}
-
-/**
- * Marker interface standing in for `org.springframework.data.repository.Repository` in unit tests.
- *
- * @author Shashwat Singh
- */
-interface FakeRepositoryMarker
-
-/**
- * Fixture repository subtype intercepted by [io.crashplay.agent.advice.DependencyCallAdvice].
- *
- * @author Shashwat Singh
- */
-open class SampleDiscountRepository : FakeRepositoryMarker {
-  /**
-   * Returns a deterministic list of discount codes for test assertions.
-   *
-   * @param orderId order identifier
-   * @return discount code list
-   */
-  open fun findActiveDiscounts(orderId: Int): List<String> = listOf("SAVE10")
 }
 
 /**
