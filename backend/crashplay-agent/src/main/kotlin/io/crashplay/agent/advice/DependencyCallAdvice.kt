@@ -1,9 +1,10 @@
 package io.crashplay.agent.advice
 
 import io.crashplay.agent.hook.RecordingHookRegistry
-import io.crashplay.agent.log.AgentLogger
 import net.bytebuddy.asm.Advice
 import net.bytebuddy.implementation.bytecode.assign.Assigner
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import java.lang.reflect.Method
 
 /**
@@ -15,6 +16,10 @@ import java.lang.reflect.Method
  * @author Shashwat Singh
  */
 object DependencyCallAdvice {
+  /** Public SLF4J logger so ByteBuddy inlined advice can access it from any host class. */
+  @JvmField
+  val log: Logger = LoggerFactory.getLogger(DependencyCallAdvice::class.java)
+
   /**
    * Captures the dependency call start timestamp only when recording is active.
    *
@@ -29,7 +34,7 @@ object DependencyCallAdvice {
       }
       System.nanoTime()
     } catch (ex: Throwable) {
-      AgentLogger.warnRateLimited("onEnter", "Failed in dependency entry advice; failing open", ex)
+      log.warn("onEnter - Failed in dependency entry advice; failing open", ex)
       -1L
     }
   }
@@ -66,7 +71,7 @@ object DependencyCallAdvice {
         durationMicros = durationMicros
       )
     } catch (ex: Throwable) {
-      AgentLogger.warnRateLimited("onExit", "Failed in dependency exit advice; failing open", ex)
+      log.warn("onExit - Failed in dependency exit advice; failing open", ex)
     }
   }
 }

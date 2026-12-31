@@ -2,8 +2,8 @@ package io.crashplay.agent
 
 import io.crashplay.agent.advice.CrashPlayMethodAdvice
 import io.crashplay.agent.advice.DependencyCallAdvice
-import io.crashplay.agent.log.AgentLogger
 import io.crashplay.annotations.CrashPlay
+import org.slf4j.LoggerFactory
 import net.bytebuddy.agent.builder.AgentBuilder
 import net.bytebuddy.agent.builder.ResettableClassFileTransformer
 import net.bytebuddy.asm.Advice
@@ -48,7 +48,10 @@ object CrashPlayAgent {
   /** Supertype name matched as plain text so we need zero Spring Data compile dependency. */
   internal const val SPRING_DATA_REPOSITORY_CLASS: String = "org.springframework.data.repository.Repository"
 
-  /** Packages that CrashPlay must never rewrite (JDK internals, ByteBuddy, Kotlin runtime, agent itself). */
+  /** Standard SLF4J logger using the `methodName - message` format. */
+  private val log = LoggerFactory.getLogger(this::class.java)
+
+  /** Packages that CrashPlay must never rewrite (JDK internals, ByteBuddy, Kotlin runtime, SLF4J, agent itself). */
   private val IGNORED_PACKAGE_PREFIXES = listOf(
     "java.",
     "javax.",
@@ -57,9 +60,9 @@ object CrashPlayAgent {
     "com.sun.",
     "net.bytebuddy.",
     "kotlin.",
+    "org.slf4j.",
     "io.crashplay.agent.advice.",
     "io.crashplay.agent.hook.",
-    "io.crashplay.agent.log.",
     "io.crashplay.agent.shaded."
   )
 
@@ -72,10 +75,10 @@ object CrashPlayAgent {
   @JvmStatic
   fun premain(agentArgs: String?, instrumentation: Instrumentation) {
     try {
-      AgentLogger.info("premain", "Installing CrashPlay bytecode agent (args=${agentArgs ?: "none"})")
+      log.info("premain - Installing CrashPlay bytecode agent (args={})", agentArgs ?: "none")
       install(instrumentation)
     } catch (ex: Throwable) {
-      AgentLogger.warnRateLimited("premain", "Failed to install CrashPlay agent; host app will run uninstrumented", ex)
+      log.warn("premain - Failed to install CrashPlay agent; host app will run uninstrumented", ex)
     }
   }
 
@@ -120,7 +123,7 @@ object CrashPlayAgent {
     // Step 7: Activate all 3 rules inside the JVM.
     val transformer = agentBuilder.installOn(instrumentation)
 
-    AgentLogger.info("install", "CrashPlay bytecode transformers installed for @CrashPlay and $repositoryTypeName")
+    log.info("install - CrashPlay bytecode transformers installed for @CrashPlay and {}", repositoryTypeName)
     return transformer
   }
 
@@ -283,7 +286,7 @@ object CrashPlayAgent {
         loaded: Boolean,
         throwable: Throwable
       ) {
-        AgentLogger.warnRateLimited("onError", "ByteBuddy transform failed for $typeName; failing open", throwable)
+        log.warn("onError - ByteBuddy transform failed for {}; failing open", typeName, throwable)
       }
 
       /**
@@ -302,7 +305,7 @@ object CrashPlayAgent {
         loaded: Boolean,
         dynamicType: DynamicType
       ) {
-        AgentLogger.debug("onTransformation", "Instrumented ${typeDescription.name} (loaded=$loaded)")
+        log.debug("onTransformation - Instrumented {} (loaded={})", typeDescription.name, loaded)
       }
     }
   }

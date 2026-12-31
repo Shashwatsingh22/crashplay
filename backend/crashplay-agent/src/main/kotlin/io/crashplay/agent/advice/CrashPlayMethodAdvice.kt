@@ -2,10 +2,11 @@ package io.crashplay.agent.advice
 
 import io.crashplay.agent.CrashPlayAgent
 import io.crashplay.agent.hook.RecordingHookRegistry
-import io.crashplay.agent.log.AgentLogger
 import io.crashplay.annotations.CrashPlay
 import net.bytebuddy.asm.Advice
 import net.bytebuddy.implementation.bytecode.assign.Assigner
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import java.lang.reflect.Method
 
 /**
@@ -19,6 +20,10 @@ import java.lang.reflect.Method
  * @author Shashwat Singh
  */
 object CrashPlayMethodAdvice {
+  /** Public SLF4J logger so ByteBuddy inlined advice can access it from any host class. */
+  @JvmField
+  val log: Logger = LoggerFactory.getLogger(CrashPlayMethodAdvice::class.java)
+
   /**
    * Executes immediately before the instrumented `@CrashPlay` method body runs.
    *
@@ -47,7 +52,7 @@ object CrashPlayMethodAdvice {
       )
       System.nanoTime()
     } catch (ex: Throwable) {
-      AgentLogger.warnRateLimited("onEnter", "Failed in @CrashPlay entry advice; failing open", ex)
+      log.warn("onEnter - Failed in @CrashPlay entry advice; failing open", ex)
       -1L
     }
   }
@@ -81,7 +86,7 @@ object CrashPlayMethodAdvice {
         durationMicros = durationMicros
       )
     } catch (ex: Throwable) {
-      AgentLogger.warnRateLimited("onExit", "Failed in @CrashPlay exit advice; failing open", ex)
+      log.warn("onExit - Failed in @CrashPlay exit advice; failing open", ex)
     }
   }
 }
