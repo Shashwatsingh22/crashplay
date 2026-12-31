@@ -69,6 +69,29 @@ object CrashPlayAgent {
    *
    * @param agentArgs optional configuration string passed after `=` in `-javaagent:jar=args`
    * @param instrumentation JVM handle that lets us rewrite classes as they load
+   *
+   *
+   * //Through instrumentation we can add the try catch logic so that we can know about the exception
+   * // Client's original method (unchanged!):
+   * @CrashPlay
+   * fun generateOrderInvoice(orderId: Int) {
+   *   val discounts = discountRepo.findActiveDiscounts(orderId) // line 120
+   *   val best = discounts[0].percentage                        // line 175 -> CRASH!
+   * }
+   *
+   * // What ByteBuddy wraps around it in memory:
+   * fun generateOrderInvoice(orderId: Int) {
+   *   // [Top wrapper — onEnter] remember args + `this` before method runs
+   *   try {
+   *     val discounts = discountRepo.findActiveDiscounts(orderId) // Repo wrapper records return value `[]`
+   *     val best = discounts[0].percentage                        // CRASH!
+   *   } catch (ex: Throwable) {
+   *     // [Bottom wrapper — onExit with exception] grab recorded timeline + stack trace -> send to CrashPlay backend
+   *     throw ex                                                  // re-throw EXACT same exception!
+   *   } finally {
+   *     // [Happy path] if no exception happened -> clear notebook, send NOTHING!
+   *   }
+   * }
    */
   @JvmStatic
   fun premain(agentArgs: String?, instrumentation: Instrumentation) {
