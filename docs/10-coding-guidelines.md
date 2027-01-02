@@ -4,6 +4,42 @@
 
 ---
 
+## 0. Working Agreement (Read First — Every Developer and AI Agent)
+
+These steps apply to every task, whoever or whichever tool does it.
+
+### Step 0 — Read before you start
+Read this file, [11-task-breakdown-by-commit.md](./11-task-breakdown-by-commit.md) and the docs for the area you are changing. If anything is missing, unclear or contradictory, **ask before you start**. Do not guess.
+
+### Step 1 — Create a task sheet and wait for approval (no code yet)
+Save the sheet as `docs/task-sheets/<task-number>-<short-name>.md`, using this table:
+
+| # | Task | Layer | Files affected | Depends on | PR | Status |
+| :---: | :--- | :--- | :--- | :---: | :---: | :--- |
+
+- Order the tasks by how a request flows through the code, from entry point to final logic.
+- Status is one of `Todo`, `In progress`, `Done` or `Blocked`.
+- Do not write code until the reviewer approves the sheet.
+
+### Step 2 — Implement one task at a time
+- Update the task's status in the sheet when you start it and when you finish it.
+- Follow the existing project structure and the rules below.
+- Do not change anything unrelated to the current task.
+
+### Step 3 — Open one PR per feature or API
+Organise the PR in the order the code executes. For an API that parses a PDF file:
+1. `Controller`: receives the request and returns the response
+2. `ControllerService`: does the checks and validation (file type, size, empty file)
+3. `PdfParserService`: does the actual PDF parsing
+
+Every PR description must include:
+- **Summary:** what the PR does, in 2-3 lines
+- **Flow:** e.g. `Controller → ControllerService → PdfParserService`
+- **Review guide:** a numbered list of files in reading order, with the class/method to look at and what to check in each
+- **How to test:** steps or a sample request, with the expected result
+
+---
+
 ## 1. Core Versions & Build Baseline (Backend & Agent)
 
 | Tool / Runtime | Standard Version / Flag |
@@ -79,7 +115,7 @@ log.error("startReplaySession - Failed to attach JDWP bridge for sessionId={}", 
 log.info("Stored snapshot {}", snapshotId)
 ```
 
-- **Agent Note:** Inside `crashplay-agent.jar`, use a shaded/lightweight internal logger (to avoid colliding with the customer app's SLF4J/Logback bindings), still following the exact `methodName - message` format.
+- **All Modules Including Agent:** Always use SLF4J `LoggerFactory` everywhere—including inside `crashplay-agent`. Do **not** create a custom logger class (such as `AgentLogger`). Every log statement must still follow the exact `methodName - message` format.
 
 ---
 
@@ -132,6 +168,32 @@ log.info("Stored snapshot {}", snapshotId)
 6. **Models Subpackage (One Model Per File):**
    - Inside every module or feature package, place data classes, DTOs, and sealed event/response types inside a dedicated `models/` subpackage with **one model per file** (e.g., `buffer/models/FlightEvent.kt`, `buffer/models/MethodEnterEvent.kt`, `buffer/models/DependencyCallEvent.kt`).
    - Do **not** bundle multiple unrelated data classes/models into a single `*Models.kt` or `*Events.kt` file.
-7. **Sequential Reviewable PRs & Reading Guide:**
-   - Structure each PR's commits in a clear, logical, compile-safe order so reviewers can walk commit-by-commit (e.g., **1. Dependencies/Config → 2. Models/DTOs → 3. Support/Logger → 4. Core Engine → 5. Entry Point / Context → 6. Bridges → 7. Tests**).
-   - Every PR description **must** include a numbered **"How to Review This PR (Step-by-Step)"** reading guide ordered top-down by execution flow (like reviewing an API: Controller → ControllerService → ParserService → Tests).
+7. **Sequential Reviewable PRs:**
+   - Follow the PR structure and description format in [Section 0, Step 3](#step-3--open-one-pr-per-feature-or-api).
+   - Every commit must compile. A class may therefore be committed before the class that calls it, but the **review guide always follows execution order**, entry point first.
+8. **Beginner-Friendly, Easy-to-Read Code (Mandatory):**
+   - Write code that **any beginner-level developer** can understand on the first read without needing deep Java/library expertise.
+   - Use plain-English variable and method names (e.g., `methodsToWatch`, `wholeClassAnnotated`, `repositoryClasses`).
+   - Avoid long chained builder walls or deeply nested generic lambdas—break them into short, step-by-step statements with brief comments explaining *why*.
+   - Prefer simple `for` loops and small, single-purpose helper methods over clever one-liners.
+   - Keep the entry-point/invocation flow explicit and easy to trace top-to-bottom.
+   - Use clear, descriptive names with no unnecessary abbreviations.
+   - Keep methods small, with one responsibility each, and avoid deep nesting.
+   - Start every class with a short comment explaining its purpose. Inside methods, comment on **why** something is done, not what the line does.
+   - Do not add abstractions that are not needed yet.
+   - Write one step per line. Prefer a plain `if` with an early `return` over chained `?.`, `?:`, `let` or `also`:
+     ```kotlin
+     // Easy to follow: check the method first, then the class, then use the default.
+     val methodAnnotation = method.getAnnotation(CrashPlay::class.java)
+     if (methodAnnotation != null) {
+       return methodAnnotation.maxBufferBytes
+     }
+
+     val classAnnotation = method.declaringClass.getAnnotation(CrashPlay::class.java)
+     if (classAnnotation != null) {
+       return classAnnotation.maxBufferBytes
+     }
+
+     return DEFAULT_MAX_BUFFER_BYTES
+     ```
+   - Explain a library term in plain words the first time it appears in a file.
